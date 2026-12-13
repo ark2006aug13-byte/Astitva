@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthUserId } from '@/lib/auth-user';
+import { getAuthUserId, isAuthenticationError } from '@/lib/auth-user';
 import { submissionDb } from '@/lib/submission-db';
 
 export const dynamic = 'force-dynamic';
@@ -10,7 +10,11 @@ export async function GET(req: NextRequest) {
     const notifications = await submissionDb.listNotifications(userId);
     return NextResponse.json({ ok: true, notifications });
   } catch (error: any) {
-    return NextResponse.json({ ok: false, error: error?.message }, { status: 500 });
+    if (isAuthenticationError(error)) {
+      return NextResponse.json({ ok: false, error: 'Authentication required.' }, { status: 401 });
+    }
+    console.error('List notifications error:', error);
+    return NextResponse.json({ ok: false, error: 'Failed to list notifications.' }, { status: 500 });
   }
 }
 
@@ -30,6 +34,10 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, notification: notif });
   } catch (error: any) {
-    return NextResponse.json({ ok: false, error: error?.message }, { status: 500 });
+    if (isAuthenticationError(error)) {
+      return NextResponse.json({ ok: false, error: 'Authentication required.' }, { status: 401 });
+    }
+    console.error('Create notification error:', error);
+    return NextResponse.json({ ok: false, error: 'Failed to create notification.' }, { status: 500 });
   }
 }

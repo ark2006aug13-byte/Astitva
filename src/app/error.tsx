@@ -21,10 +21,10 @@ export default function RootError({
           <AlertTriangle className="w-6 h-6" />
         </div>
         <div className="space-y-1">
-          <h2 className="text-xl font-black text-[#0F172A] font-heading">
+          <h2 className="text-xl font-black text-[#342725] font-heading">
             Something broke on this screen
           </h2>
-          <p className="text-sm text-[#475569]">
+          <p className="text-sm text-[#6F5D59]">
             Your data is safe.
           </p>
         </div>

@@ -1,9 +1,10 @@
-import { supabase } from '@/lib/supabase';
+import { hasSupabaseServiceRole, supabaseAdmin } from '@/lib/supabase-admin';
 
 export interface ProfileRecord {
   id?: string;
   user_id: string;
   full_name?: string | null;
+  email?: string | null;
   phone?: string | null;
   city?: string | null;
   state?: string | null;
@@ -26,6 +27,7 @@ export interface ProfileRecord {
   willing_to_relocate?: boolean | null;
   willing_to_travel?: boolean | null;
   resume_url?: string | null;
+  resume_file_name?: string | null;
   resume_skills?: string[] | null;
   learning_skills?: string[] | null;
   onboarding_complete?: boolean;
@@ -64,11 +66,27 @@ export interface IntegrationRecord {
   meta?: Record<string, unknown> | null;
 }
 
-// In-memory fallback stores to guarantee zero-crash execution before SQL migration is pasted
-const memoryProfiles = new Map<string, ProfileRecord>();
-const memoryPreferences = new Map<string, PreferencesRecord>();
-const memoryScreening = new Map<string, ScreeningAnswersRecord>();
-const memoryIntegrations = new Map<string, IntegrationRecord[]>();
+// Share the local fallback across Next.js route-handler bundles in the same server process.
+// Module-scoped Maps can be duplicated between route bundles and make a profile appear
+// to vanish between onboarding, resume upload, job matching, and tailoring requests.
+const globalForOnboardingMemory = globalThis as typeof globalThis & {
+  __careerPilotOnboardingMemory__?: {
+    profiles: Map<string, ProfileRecord>;
+    preferences: Map<string, PreferencesRecord>;
+    screening: Map<string, ScreeningAnswersRecord>;
+    integrations: Map<string, IntegrationRecord[]>;
+  };
+};
+
+const onboardingMemory = globalForOnboardingMemory.__careerPilotOnboardingMemory__ ?? {
+  profiles: new Map<string, ProfileRecord>(),
+  preferences: new Map<string, PreferencesRecord>(),
+  screening: new Map<string, ScreeningAnswersRecord>(),
+  integrations: new Map<string, IntegrationRecord[]>(),
+};
+globalForOnboardingMemory.__careerPilotOnboardingMemory__ = onboardingMemory;
+
+const { profiles: memoryProfiles, preferences: memoryPreferences, screening: memoryScreening, integrations: memoryIntegrations } = onboardingMemory;
 
 export const onboardingDb = {
   async listUserIds(): Promise<string[]> {
@@ -80,25 +98,27 @@ export const onboardingDb = {
 
   async getProfile(userId: string): Promise<ProfileRecord | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('profiles')
         .select('*')
         .eq('user_id', userId)
         .maybeSingle();
 
-      if (!error && data) {
+      if (error) {
+        if (hasSupabaseServiceRole) throw new Error(`Profile lookup failed: ${error.message}`);
+      } else if (data) {
         memoryProfiles.set(userId, data);
         return data;
       }
-    } catch {
-      // Fallback
+    } catch (error) {
+      if (hasSupabaseServiceRole) throw error;
     }
     return memoryProfiles.get(userId) || null;
   },
 
   async getPreferences(userId: string): Promise<PreferencesRecord | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('preferences')
         .select('*')
         .eq('user_id', userId)
@@ -116,7 +136,7 @@ export const onboardingDb = {
 
   async getScreeningAnswers(userId: string): Promise<ScreeningAnswersRecord | null> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('screening_answers')
         .select('*')
         .eq('user_id', userId)
@@ -148,18 +168,20 @@ export const onboardingDb = {
     memoryProfiles.set(userId, merged);
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('profiles')
         .upsert(merged, { onConflict: 'user_id' })
         .select()
         .single();
 
-      if (!error && data) {
+      if (error) {
+        if (hasSupabaseServiceRole) throw new Error(`Profile save failed: ${error.message}`);
+      } else if (data) {
         memoryProfiles.set(userId, data);
         return data;
       }
-    } catch {
-      // Return memory state
+    } catch (error) {
+      if (hasSupabaseServiceRole) throw error;
     }
     return merged;
   },
@@ -186,7 +208,7 @@ export const onboardingDb = {
     memoryPreferences.set(userId, merged);
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('preferences')
         .upsert(merged, { onConflict: 'user_id' })
         .select()
@@ -219,7 +241,7 @@ export const onboardingDb = {
     memoryScreening.set(userId, merged);
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('screening_answers')
         .upsert(merged, { onConflict: 'user_id' })
         .select()
@@ -254,7 +276,7 @@ export const onboardingDb = {
     memoryIntegrations.set(userId, filtered);
 
     try {
-      await supabase
+      await supabaseAdmin
         .from('integrations')
         .upsert(record, { onConflict: 'user_id,provider' });
     } catch {

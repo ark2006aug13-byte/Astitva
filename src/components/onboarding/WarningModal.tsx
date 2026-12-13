@@ -26,13 +26,13 @@ export const WarningModal: React.FC<WarningModalProps> = ({
           initial={{ opacity: 0, scale: 0.95, y: 15 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
-          className="relative w-full max-w-lg bg-white border border-[#E2E8F0] p-6 sm:p-8 rounded-2xl shadow-xl"
+          className="relative w-full max-w-lg bg-white border border-[#EFDFDB] p-6 sm:p-8 rounded-2xl shadow-xl"
         >
           {/* Close Button */}
           <button
             type="button"
             onClick={onCancel}
-            className="absolute top-5 right-5 p-1.5 rounded-lg text-[#94A3B8] hover:text-[#0F172A] hover:bg-slate-100 transition-colors"
+            className="absolute top-5 right-5 p-1.5 rounded-lg text-[#9B8782] hover:text-[#342725] hover:bg-slate-100 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -43,36 +43,36 @@ export const WarningModal: React.FC<WarningModalProps> = ({
               <ShieldAlert className="w-6 h-6" />
             </div>
             <div>
-              <h3 className="text-xl font-black text-[#0F172A] font-heading">
-                Autopilot Mode Activation
+              <h3 className="text-xl font-black text-[#342725] font-heading">
+                Automated Draft Preparation
               </h3>
               <p className="text-xs text-amber-700 font-semibold">
-                Autonomous AI Application Safeguards
+                No employer portal or email will be contacted
               </p>
             </div>
           </div>
 
           {/* Explanation points */}
-          <div className="space-y-3 my-5 text-xs text-[#475569] leading-relaxed">
-            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-              <span className="font-bold text-[#0F172A] block mb-0.5">
-                1. Strict Daily Caps
+          <div className="space-y-3 my-5 text-xs text-[#6F5D59] leading-relaxed">
+            <div className="p-3 rounded-xl bg-[#FBF8F7] border border-[#EFDFDB]">
+              <span className="font-bold text-[#342725] block mb-0.5">
+                1. Local workflow limit
               </span>
-              Autopilot will strictly honor your configured daily application limit (default 5/day) to prevent employer spam and rate limits.
+              Eligible application drafts may be processed automatically after you save them. This does not submit an application to an employer.
             </div>
 
-            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-              <span className="font-bold text-[#0F172A] block mb-0.5">
-                2. Real-Time Audit Log
+            <div className="p-3 rounded-xl bg-[#FBF8F7] border border-[#EFDFDB]">
+              <span className="font-bold text-[#342725] block mb-0.5">
+                2. Local activity record
               </span>
-              Every application submission, filled questionnaire answer, and portal interaction is recorded immutably in your security audit trail.
+              CareerPilot records activity in your workspace. These records are not employer receipts or proof of submission.
             </div>
 
-            <div className="p-3 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0]">
-              <span className="font-bold text-[#0F172A] block mb-0.5">
-                3. Instant Kill-Switch
+            <div className="p-3 rounded-xl bg-[#FBF8F7] border border-[#EFDFDB]">
+              <span className="font-bold text-[#342725] block mb-0.5">
+                3. Review before action
               </span>
-              You can pause or terminate active browser agents with one click directly from your dashboard or via WhatsApp command.
+              Resume tailoring and automated preparation create reviewable drafts only. CareerPilot does not control employer websites or send WhatsApp messages.
             </div>
           </div>
 
@@ -85,7 +85,7 @@ export const WarningModal: React.FC<WarningModalProps> = ({
               className="mt-0.5 w-4 h-4 rounded accent-cyan-600"
             />
             <span className="text-xs text-amber-900 font-medium">
-              I understand that Autopilot submits job applications automatically on my behalf based on my profile answers and threshold.
+              I understand that automated preparation may update an eligible draft. It will not submit an application or contact an employer.
             </span>
           </label>
 
@@ -94,7 +94,7 @@ export const WarningModal: React.FC<WarningModalProps> = ({
             <button
               type="button"
               onClick={onCancel}
-              className="px-4 py-2.5 rounded-xl border border-[#E2E8F0] text-xs font-bold text-[#475569] hover:bg-slate-50 hover:text-[#0F172A] transition-colors cursor-pointer"
+              className="px-4 py-2.5 rounded-xl border border-[#EFDFDB] text-xs font-bold text-[#6F5D59] hover:bg-slate-50 hover:text-[#342725] transition-colors cursor-pointer"
             >
               Keep Copilot Mode
             </button>
@@ -105,7 +105,7 @@ export const WarningModal: React.FC<WarningModalProps> = ({
               className="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer flex items-center gap-1.5"
             >
               <Check className="w-4 h-4 stroke-[3]" />
-              <span>Confirm Autopilot</span>
+              <span>Enable Automated Preparation</span>
             </button>
           </div>
         </motion.div>

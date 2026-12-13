@@ -1,7 +1,5 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
-import fs from 'fs';
-import path from 'path';
 import { z } from 'zod';
 import { OnboardingStep, SecurityEventType } from '@prisma/client';
 import { prisma } from '../lib/prisma';
@@ -70,13 +68,6 @@ const clerkWebhookSchema = z.object({
 const refreshSchema = z.object({
   refreshToken: z.string().optional(),
 });
-
-// Helper: Ensure storage directories exist
-function ensureDirectory(dirPath: string) {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-  }
-}
 
 // Helper: Atomic Guest Resume Claim
 async function claimGuestResume(
@@ -195,15 +186,26 @@ router.post(
         return;
       }
 
-      const guestStorageDir = path.resolve(env.RESUME_STORAGE_DIR, 'guest');
-      ensureDirectory(guestStorageDir);
+      // Extract once before retaining the guest file. If parsing fails, do not
+      // create an orphaned stored resume or fabricate a candidate preview.
+      let skillPreview: Awaited<ReturnType<typeof ResumeParserService.extractInitialPreview>>;
+      try {
+        skillPreview = await ResumeParserService.extractInitialPreview(
+          fileBuffer,
+          fileName,
+          declaredMimeType
+        );
+      } catch (parseError) {
+        res.status(400).json({
+          success: false,
+          error: parseError instanceof Error ? parseError.message : 'Could not extract resume text.',
+        });
+        return;
+      }
 
-      const safeStorageName = `${validation.sha256Hash.substring(0, 16)}_${Date.now()}_${path.basename(fileName)}`;
-      const storagePath = path.join(guestStorageDir, safeStorageName);
-      fs.writeFileSync(storagePath, fileBuffer);
-
-      // Extract realistic initial skill preview
-      const skillPreview = ResumeParserService.extractInitialPreview(fileBuffer, fileName);
+      // The extracted structured graph is retained for claiming the guest session;
+      // the uploaded source file is discarded after this request.
+      const storagePath = 'not-retained-after-parse';
 
       const guestSessionId = crypto.randomUUID();
       const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24-hour TTL

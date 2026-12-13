@@ -6,7 +6,8 @@
     "dev": "next dev -p 4000",
     "build": "next build",
     "start": "next start -p 4000",
-    "lint": "next lint"
+    "lint": "next lint",
+    "purge:legacy-resume-objects": "node scripts/purge-legacy-resume-objects.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.135.0",
@@ -27,6 +28,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "resend": "^6.34.1",
+    "server-only": "^0.0.1",
     "tailwind-merge": "^3.0.2",
     "zod": "^4.6.7"
   },

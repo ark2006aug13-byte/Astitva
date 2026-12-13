@@ -7,7 +7,7 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/jobs/[id]/tailor
  * Runs TailorAgent: rephrases/reorders existing skills to mirror JD keywords,
- * validates against hallucinations, creates one-page PDF, uploads, and returns
+ * validates source grounding, creates a private PDF draft, and returns
  * { ok, version_id, pdf_url, tailored_markdown, change_log, ats_keywords_mapped, cover_letter, ats_score }
  */
 export async function POST(
@@ -43,7 +43,7 @@ export async function POST(
       cover_letter: result.cover_letter,
       ats_score: result.ats_score,
       ats_breakdown: result.ats_breakdown,
-      message: 'Resume and cover letter successfully tailored with strict skill verification',
+      message: 'Source-grounded resume and cover-letter draft generated. No employer was contacted.',
     });
   } catch (error: any) {
     console.error('Tailor job route error:', error);

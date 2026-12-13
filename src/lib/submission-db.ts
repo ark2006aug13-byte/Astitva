@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { hasSupabaseServiceRole, supabaseAdmin } from '@/lib/supabase-admin';
 
 export type ApplicationStatus =
   | 'draft'
@@ -7,6 +7,10 @@ export type ApplicationStatus =
   | 'submitting'
   | 'submitting_paused'
   | 'submitted'
+  | 'demo_running'
+  | 'demo_paused'
+  | 'demo_completed'
+  | 'demo_failed'
   | 'confirmed'
   | 'failed'
   | 'manual_queue'
@@ -142,10 +146,8 @@ export const submissionDb = {
       ats_keywords_mapped: record.ats_keywords_mapped || [],
     };
 
-    store.resumeVersions.set(id, fullRecord);
-
     try {
-      await supabase.from('resume_versions').upsert({
+      const { error } = await supabaseAdmin.from('resume_versions').upsert({
         id,
         job_id: record.job_id,
         user_id: record.user_id,
@@ -157,22 +159,26 @@ export const submissionDb = {
         ats_breakdown: record.ats_breakdown || null,
         created_at,
       });
-    } catch {
-      // In-memory fallback
+      if (error && hasSupabaseServiceRole) throw new Error(`Resume version save failed: ${error.message}`);
+    } catch (error) {
+      if (hasSupabaseServiceRole) throw error;
+      // In-memory fallback is available only for local development.
     }
 
+    store.resumeVersions.set(id, fullRecord);
     return fullRecord;
   },
 
-  async getResumeVersion(id: string): Promise<ResumeVersionRecord | null> {
+  async getResumeVersion(id: string, userId: string): Promise<ResumeVersionRecord | null> {
     const inMem = store.resumeVersions.get(id);
-    if (inMem) return inMem;
+    if (inMem) return inMem.user_id === userId ? inMem : null;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('resume_versions')
         .select('*')
         .eq('id', id)
+        .eq('user_id', userId)
         .maybeSingle();
 
       if (!error && data) {
@@ -195,7 +201,7 @@ export const submissionDb = {
     if (memoryVersions.length > 0) return memoryVersions[0];
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('resume_versions')
         .select('*')
         .eq('user_id', userId)
@@ -224,7 +230,7 @@ export const submissionDb = {
     }
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('applications')
         .select('*')
         .eq('user_id', userId)
@@ -242,16 +248,14 @@ export const submissionDb = {
     return null;
   },
 
-  async getApplicationById(id: string): Promise<ApplicationRecord | null> {
+  async getApplicationById(id: string, userId?: string): Promise<ApplicationRecord | null> {
     const inMem = store.applications.get(id);
-    if (inMem) return inMem;
+    if (inMem) return userId && inMem.user_id !== userId ? null : inMem;
 
     try {
-      const { data, error } = await supabase
-        .from('applications')
-        .select('*')
-        .eq('id', id)
-        .maybeSingle();
+      let query = supabaseAdmin.from('applications').select('*').eq('id', id);
+      if (userId) query = query.eq('user_id', userId);
+      const { data, error } = await query.maybeSingle();
 
       if (!error && data) {
         store.applications.set(data.id, data as ApplicationRecord);
@@ -314,7 +318,7 @@ export const submissionDb = {
     store.applications.set(id, newApp);
 
     try {
-      await supabase.from('applications').insert({
+      await supabaseAdmin.from('applications').insert({
         id,
         user_id: record.user_id,
         job_id: record.job_id,
@@ -353,7 +357,7 @@ export const submissionDb = {
     store.applications.set(id, updated);
 
     try {
-      await supabase
+      await supabaseAdmin
         .from('applications')
         .update({
           ...updates,
@@ -380,7 +384,7 @@ export const submissionDb = {
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('applications')
         .select('*')
         .eq('user_id', userId)
@@ -425,7 +429,7 @@ export const submissionDb = {
     store.approvalRequests.set(id, newReq);
 
     try {
-      await supabase.from('approval_requests').insert({
+      await supabaseAdmin.from('approval_requests').insert({
         id,
         application_id: record.application_id,
         user_id: record.user_id,
@@ -451,7 +455,7 @@ export const submissionDb = {
     }
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('approval_requests')
         .select('*')
         .eq('application_id', applicationId)
@@ -509,7 +513,7 @@ export const submissionDb = {
     store.approvalRequests.set(updated.id, updated);
 
     try {
-      await supabase
+      await supabaseAdmin
         .from('approval_requests')
         .update({
           decision,
@@ -545,7 +549,7 @@ export const submissionDb = {
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('approval_requests')
         .select('*')
         .eq('user_id', userId)
@@ -581,7 +585,7 @@ export const submissionDb = {
     store.applicationEvents.push(eventRecord);
 
     try {
-      await supabase.from('application_events').insert({
+      await supabaseAdmin.from('application_events').insert({
         id,
         application_id: applicationId,
         event,
@@ -601,7 +605,7 @@ export const submissionDb = {
       .sort((a, b) => new Date(a.ts).getTime() - new Date(b.ts).getTime());
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('application_events')
         .select('*')
         .eq('application_id', applicationId)
@@ -644,7 +648,7 @@ export const submissionDb = {
     store.followUps.set(id, fu);
 
     try {
-      await supabase.from('follow_ups').insert({
+      await supabaseAdmin.from('follow_ups').insert({
         id,
         application_id: record.application_id,
         user_id: record.user_id,
@@ -665,7 +669,7 @@ export const submissionDb = {
     if (mem) return mem;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('follow_ups')
         .select('*')
         .eq('id', id)
@@ -688,7 +692,7 @@ export const submissionDb = {
     }
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('follow_ups')
         .select('*')
         .eq('application_id', applicationId)
@@ -707,25 +711,31 @@ export const submissionDb = {
 
   async listDueFollowUps(): Promise<FollowUpRecord[]> {
     const now = new Date().toISOString();
-    const memoryDue = Array.from(store.followUps.values()).filter(
-      (f) => (f.status === 'pending' || f.status === 'scheduled') && f.scheduled_at <= now
-    );
+    const dueById = new Map<string, FollowUpRecord>();
+    const isDue = (followUp: FollowUpRecord) =>
+      (followUp.status === 'pending' || followUp.status === 'scheduled') && followUp.scheduled_at <= now;
+
+    for (const followUp of store.followUps.values()) {
+      if (isDue(followUp)) dueById.set(followUp.id, followUp);
+    }
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('follow_ups')
         .select('*')
         .or('status.eq.pending,status.eq.scheduled')
         .lte('scheduled_at', now);
 
-      if (!error && data && data.length > 0) {
-        return data as FollowUpRecord[];
+      if (!error && Array.isArray(data)) {
+        for (const followUp of data as FollowUpRecord[]) {
+          if (isDue(followUp)) dueById.set(followUp.id, followUp);
+        }
       }
     } catch {
-      // Fallback
+      // Keep in-memory due reminders when persistence is unavailable.
     }
 
-    return memoryDue;
+    return Array.from(dueById.values());
   },
 
   async completeFollowUp(id: string, status: 'sent' | 'completed' = 'sent'): Promise<FollowUpRecord | null> {
@@ -736,7 +746,7 @@ export const submissionDb = {
     }
 
     try {
-      const { data } = await supabase
+      const { data } = await supabaseAdmin
         .from('follow_ups')
         .update({ status })
         .eq('id', id)
@@ -784,7 +794,7 @@ export const submissionDb = {
     store.notifications.unshift(notif);
 
     try {
-      await supabase.from('notifications').insert({
+      await supabaseAdmin.from('notifications').insert({
         id,
         user_id: record.user_id,
         channel: notif.channel,
@@ -805,7 +815,7 @@ export const submissionDb = {
     const memory = store.notifications.filter((n) => n.user_id === userId);
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('notifications')
         .select('*')
         .eq('user_id', userId)
@@ -839,7 +849,7 @@ export const submissionDb = {
     store.demoSubmissions.set(record.confirmation_id, sub);
 
     try {
-      await supabase.from('demo_submissions').insert({
+      await supabaseAdmin.from('demo_submissions').insert({
         id,
         confirmation_id: record.confirmation_id,
         form_data: record.form_data,
@@ -858,7 +868,7 @@ export const submissionDb = {
     if (inMem) return inMem;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('demo_submissions')
         .select('*')
         .eq('confirmation_id', confirmationId)

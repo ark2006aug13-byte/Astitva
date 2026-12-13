@@ -32,20 +32,13 @@ export async function buildWarRoom(
 
   // 1. Generate Structured Company Dossier
   const company = interview.company;
-  const dossier = generateCompanyDossier(company, interview.round_type);
+  const dossier = generateCompanyDossier(company, interview.round_type ?? undefined);
 
-  // Determine research method provenance
-  const hasTinyFishKey = Boolean(
-    process.env.TINYFISH_API_KEY &&
-    process.env.TINYFISH_API_KEY.trim() &&
-    !process.env.TINYFISH_API_KEY.includes('mock')
-  );
-  const researchMethod = hasTinyFishKey ? 'tinyfish_live' : 'mock_fixture';
-  const tinyfishRunId = hasTinyFishKey ? `tf-${Date.now()}` : 'mock_fixture';
-  const durationMs = hasTinyFishKey ? 1420 : 120;
-  const sourcesQueried = hasTinyFishKey
-    ? ['tinyfish:web-search', 'tinyfish:github-repos', 'tinyfish:engineering-podcasts']
-    : ['fixture:company-architecture', 'fixture:system-design-vault'];
+  // This implementation uses templates only; an API key is not evidence of live research.
+  const researchMethod = 'mock_fixture' as const;
+  const tinyfishRunId = 'mock_fixture';
+  const durationMs = 0;
+  const sourcesQueried = ['fixture:sample-architecture-prompts', 'fixture:study-resource-examples'];
 
   dossier.research_method = researchMethod;
 
@@ -53,18 +46,19 @@ export async function buildWarRoom(
   await postApplyDb.saveResearchAudit({
     interview_id: interviewId,
     tinyfish_run_id: tinyfishRunId,
-    prompt: `Research engineering interview questions, topic clusters, resources and architecture for ${company}`,
+    prompt: 'Generate illustrative interview-practice templates; do not perform or claim web research.',
     raw_response_snippet: JSON.stringify(dossier).slice(0, 300),
     sources_queried: sourcesQueried,
     duration_ms: durationMs,
     research_method: researchMethod,
   });
 
-  // 2. Compute Days until interview: clamp(days_until_interview, 1, 7)
-  const scheduledTime = new Date(interview.scheduled_at).getTime();
-  const now = Date.now();
-  const rawDays = Math.ceil((scheduledTime - now) / 86400000);
-  const daysUntil = Math.min(7, Math.max(1, rawDays));
+  // Build a dated plan only when an actual interview time was extracted.
+  const scheduledTime = interview.scheduled_at ? Date.parse(interview.scheduled_at) : Number.NaN;
+  const rawDays = Number.isFinite(scheduledTime)
+    ? Math.ceil((scheduledTime - Date.now()) / 86400000)
+    : 0;
+  const daysUntil = rawDays > 0 ? Math.min(7, Math.max(1, rawDays)) : 0;
 
   // 3. Save / Upsert Study Plan
   const plan = await postApplyDb.saveStudyPlan({
@@ -93,12 +87,10 @@ export async function rebuildWarRoom(interviewId: string) {
 /**
  * Generates structured dossier with 8+ questions, 4 topic clusters, mixed resources, intel, and tech stack
  */
-export function generateCompanyDossier(company: string, roundType?: string): DossierJson {
-  const comp = company || 'TechCorp';
-
-  // Exactly 8+ questions
+export function generateCompanyDossier(_company: string, _roundType?: string): DossierJson {
+  // Illustrative prompts only; do not frame these as questions asked by this employer.
   const pastQuestions = [
-    `How does ${comp}'s core API architecture maintain 99.99% availability during peak transaction spikes?`,
+    'Design a core API that remains available during peak transaction spikes.',
     `Design an idempotent payment webhook delivery queue with exponential backoff and dead-letter topics.`,
     `Explain the internal reconciliation patterns between asynchronous ledger entries and relational storage.`,
     `How do you handle distributed race conditions when concurrent requests attempt to decrement the same balance?`,
@@ -121,40 +113,39 @@ export function generateCompanyDossier(company: string, roundType?: string): Dos
   const resources = [
     {
       type: 'podcast' as const,
-      title: `Engineering Scalability at ${comp}: Real-World War Stories`,
-      url: `https://podcasts.apple.com/us/podcast/software-engineering-daily/id963353272`,
-      why: 'Direct discussion by tech leads on architectural trade-offs and scaling bottlenecks.',
+      title: 'Software Engineering Daily — general systems discussions',
+      url: 'https://podcasts.apple.com/us/podcast/software-engineering-daily/id963353272',
+      why: 'Example general engineering resource; episode relevance is not verified for this interview.',
     },
     {
       type: 'video' as const,
-      title: `${comp} Architecture Deep Dive: Building for 50k QPS`,
-      url: `https://www.youtube.com/watch?v=dQw4w9WgXcQ`,
-      why: 'Keynote presentation breaking down system internals and microservice boundaries.',
+      title: 'System design interview video search',
+      url: 'https://www.youtube.com/results?search_query=system+design+interview',
+      why: 'Search results only; review content and source before relying on it.',
     },
     {
       type: 'article' as const,
-      title: `Designing Fault-Tolerant Distributed Webhooks & APIs`,
-      url: `https://martinfowler.com/articles/patterns-of-distributed-systems/`,
-      why: 'Foundational architectural patterns expected during Round 2 system design.',
+      title: 'Patterns of Distributed Systems',
+      url: 'https://martinfowler.com/articles/patterns-of-distributed-systems/',
+      why: 'General distributed-systems reference; not employer-specific research.',
     },
     {
       type: 'repo' as const,
-      title: `Reference Idempotent Queue Implementation`,
-      url: `https://github.com/system-design-primer/distributed-payment-queue`,
-      why: 'Production-ready code illustrating Redis locking and dead-letter handling.',
+      title: 'System Design Primer',
+      url: 'https://github.com/donnemartin/system-design-primer',
+      why: 'Open source study reference; inspect content before using it for interview prep.',
     },
   ];
 
-  // Interviewer Intel
   const interviewerIntel = {
-    name: 'Arjun Sharma',
-    role: 'Principal Systems Architect',
-    recent_talk: `High-Throughput Settlement Engines on Distributed Clouds (QCon 2025)`,
-    style_tip: `Values first-principles reasoning over framework buzzwords; always diagram data flows before writing code.`,
+    name: 'Not identified',
+    role: 'No verified interviewer data',
+    recent_talk: 'No source-attributed interviewer information is available in this prototype.',
+    style_tip: 'General practice tip: clarify assumptions, explain trade-offs, and verify requirements. Not based on a specific interviewer.',
   };
 
-  // Company tech stack
-  const companyStack = ['Go', 'TypeScript', 'React', 'Kafka', 'PostgreSQL', 'Redis', 'Docker', 'Kubernetes'];
+  // Illustrative examples only; the UI labels this section as unverified fixture data.
+  const companyStack = ['TypeScript', 'React', 'PostgreSQL', 'Docker'];
 
   return {
     past_questions: pastQuestions,
@@ -231,8 +222,8 @@ function generateDailyStudyTasks(
       done: preservedTitles.has(task3Title.trim().toLowerCase()),
     });
 
-    // Task 4: Revision of company tech stack & interviewer intel
-    const task4Title = `Day ${day} Review: ${dossier.interviewer_intel.name}'s architectural focus`;
+    // Task 4: General practice reflection, not employer-specific interviewer research.
+    const task4Title = `Day ${day} Review: Explain one architecture trade-off in your notes`;
     tasks.push({
       plan_id: planId,
       day,

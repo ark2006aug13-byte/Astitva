@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/applications/[id]/approve
  * Approves (with optional edits) or Rejects an application awaiting approval.
- * On approve: merges edits, triggers submit agent.
+ * On approve: merges edits and runs local preparation only; it does not contact employers.
  * On reject: marks decision=rejected, closes draft, never submits.
  */
 export async function POST(
@@ -32,7 +32,7 @@ export async function POST(
       );
     }
 
-    const application = await submissionDb.getApplicationById(applicationId);
+    const application = await submissionDb.getApplicationById(applicationId, userId);
     if (!application) {
       return NextResponse.json({ ok: false, error: 'Application not found' }, { status: 404 });
     }
@@ -72,9 +72,9 @@ export async function POST(
     });
 
     // Invoke Submit Agent
-    const submitResult = await runSubmitPipeline(applicationId);
+    const submitResult = await runSubmitPipeline(applicationId, userId);
 
-    const latestApp = (await submissionDb.getApplicationById(applicationId)) || application;
+    const latestApp = (await submissionDb.getApplicationById(applicationId, userId)) || application;
 
     return NextResponse.json({
       ok: submitResult.ok,

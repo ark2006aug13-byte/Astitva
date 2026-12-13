@@ -25,7 +25,6 @@ export interface EnvStatus {
   llm: boolean;
   resend: boolean;
   gmail: boolean;
-  tinyfishFingerprint: string | null;
 }
 
 export const healthResponseSchema = z.object({
@@ -34,15 +33,15 @@ export const healthResponseSchema = z.object({
     llm: z.boolean(),
     resend: z.boolean(),
     gmail: z.boolean(),
-    tinyfishFingerprint: z.string().nullable(),
   }),
-  mode: z.enum(['live', 'fixtures']),
+  mode: z.enum(['live', 'fixtures', 'unknown']),
   last_ingestion: z
     .object({
       started_at: z.string(),
       status: z.string(),
       method: z.string().nullable(),
       tinyfish_calls: z.number(),
+      jobs_found: z.number(),
       jobs_new: z.number(),
       error: z.string().nullable(),
     })
@@ -73,14 +72,11 @@ export function computeEnvStatus(): EnvStatus {
   const gmailTok = process.env.GMAIL_REFRESH_TOKEN?.trim() || '';
   const isGmail = Boolean(gmailId || gmailTok);
 
-  const fingerprint = isTinyfish ? tfKey.slice(-4) : null;
-
   return {
     tinyfish: isTinyfish,
     llm: isLlm,
     resend: isResend,
     gmail: isGmail,
-    tinyfishFingerprint: fingerprint,
   };
 }
 

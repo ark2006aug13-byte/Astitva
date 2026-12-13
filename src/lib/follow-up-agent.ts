@@ -1,298 +1,146 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { postApplyDb, EmailDispatchRecord } from '@/lib/post-apply-db';
 import { submissionDb } from '@/lib/submission-db';
 import { onboardingDb } from '@/lib/onboarding-db';
-import { supabase } from '@/lib/supabase';
-
-/**
- * Follow-Up Agent
- * Automated 14-day touchpoint generator and follow-up worker utilities
- */
+import { supabaseAdmin } from '@/lib/supabase-admin';
 
 export interface FollowUpEmailData {
   candidateName: string;
   company: string;
   title: string;
-  submissionDate: string;
-  confirmationId: string;
 }
 
-/**
- * Generates an exact ~70-word polite follow-up email
- */
+export interface ProcessedFollowUpDraft {
+  id: string;
+  application_id: string;
+  status: 'completed';
+  draft_available: boolean;
+}
+
+export interface FollowUpDraftBatch {
+  processed_count: number;
+  remaining: number;
+  processed: ProcessedFollowUpDraft[];
+  external_email_sent: false;
+}
+
+/** Generate a reviewable draft without claiming an application was submitted. */
 export function generateFollowUpEmail(data: FollowUpEmailData): string {
-  return `Dear Hiring Team at ${data.company},
-
-I hope this note finds you well. I submitted my application for the ${data.title} position on ${data.submissionDate} (Confirmation: ${data.confirmationId}).
-
-I remain enthusiastic about ${data.company}'s engineering mission and would welcome the opportunity to discuss how my verified background aligns with your team's roadmap. Please let me know if any further details are helpful.
-
-Sincerely,
-${data.candidateName}`;
+  const signature = data.candidateName.trim()
+    ? `Kind regards,\n${data.candidateName.trim()}`
+    : 'Kind regards,';
+  return `Dear Hiring Team at ${data.company},\n\nI am checking in regarding the ${data.title} role at ${data.company}. If there is an update you are able to share, I would appreciate hearing from you.\n\n${signature}`;
 }
 
 /**
- * Dispatches the follow-up email via Resend if RESEND_API_KEY is configured and not mock,
- * otherwise logs to console with [EMAIL DISPATCH] prefix.
- * Records entry in email_dispatch_logs table.
+ * Processes due reminders into reviewable drafts only. The optional user scope is
+ * for isolated verification runs; the authenticated cron worker uses no scope.
+ * This function never guesses an employer email address and never sends email.
  */
-export async function dispatchFollowUpEmail(
-  arg:
-    | string
-    | {
-        userId: string;
-        applicationId: string;
-        toEmail: string;
-        subject: string;
-        body: string;
-      }
-): Promise<EmailDispatchRecord> {
-  let userId: string;
-  let applicationId: string;
-  let toEmail: string;
-  let subject: string;
-  let body: string;
-
-  if (typeof arg === 'string') {
-    const fu = await submissionDb.getFollowUpById(arg);
-    if (!fu) throw new Error(`Follow-up not found: ${arg}`);
-    userId = fu.user_id;
-    applicationId = fu.application_id;
-    const app = await submissionDb.getApplicationById(applicationId);
-    const profile = await onboardingDb.getProfile(userId);
-    const candidateName = profile?.full_name || 'Jordan Hayes';
-    const company = app?.form_data_json?.company || 'Company';
-    const title = app?.form_data_json?.title || 'Software Engineer';
-    const submissionDate = app ? new Date(app.created_at).toLocaleDateString() : 'recent';
-    const confirmationId = app?.confirmation_id || `CONF-${applicationId.slice(0, 6).toUpperCase()}`;
-
-    body = generateFollowUpEmail({
-      candidateName,
-      company,
-      title,
-      submissionDate,
-      confirmationId,
-    });
-    toEmail = `careers@${company.toLowerCase().replace(/[^a-z0-9]/g, '') || 'company'}.com`;
-    subject = `Following up on application for ${title} (${confirmationId})`;
-  } else {
-    userId = arg.userId;
-    applicationId = arg.applicationId;
-    toEmail = arg.toEmail;
-    subject = arg.subject;
-    body = arg.body;
-  }
-
-  const resendApiKey = process.env.RESEND_API_KEY;
-  let status: 'sent_to_console' | 'sent_to_provider' = 'sent_to_console';
-
-  if (resendApiKey && !resendApiKey.includes('mock')) {
-    try {
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: 'CareerPilot AI <outreach@careerpilot.ai>',
-          to: [toEmail],
-          subject,
-          text: body,
-        }),
-      });
-      if (res.ok) {
-        status = 'sent_to_provider';
-      } else {
-        console.warn('Resend API response was not OK, fallback to console');
-        status = 'sent_to_console';
-      }
-    } catch (err) {
-      console.warn('Resend API dispatch failed, fallback to console:', err);
-      status = 'sent_to_console';
-    }
-  } else {
-    console.log(
-      `[EMAIL DISPATCH]\nTo: ${toEmail}\nSubject: ${subject}\n\n${body}\n[END EMAIL DISPATCH]`
-    );
-    status = 'sent_to_console';
-  }
-
-  // Persist to email_dispatch_logs table
-  return postApplyDb.saveEmailDispatch({
-    user_id: userId,
-    application_id: applicationId,
-    to_email: toEmail,
-    subject,
-    body_preview: body.slice(0, 200),
-    status,
-  });
-}
-
-/**
- * Executes follow-up cron run with hardened security, rate limiting, and dispatch logging
- */
-export async function executeFollowUpsCron(req: NextRequest) {
-  // Layer 1: Check CRON_SECRET configured (supports simulation header for verification)
-  const simulateUnset = req.headers.get('x-simulate-unset-cron-secret') === 'true';
-  const cronSecret = simulateUnset ? undefined : process.env.CRON_SECRET;
-  if (!cronSecret) {
-    return NextResponse.json(
-      { ok: false, error: 'CRON_SECRET_not_configured' },
-      { status: 500 }
-    );
-  }
-
-  // Layer 2: Authentication & Deploy Env Verification
-  const authHeader = req.headers.get('authorization');
-  if (!authHeader) {
-    return NextResponse.json(
-      { ok: false, error: 'Unauthorized: missing authorization header' },
-      { status: 401 }
-    );
-  }
-
-  const token = authHeader.replace(/^Bearer\s+/i, '');
-  const isTokenValid = Boolean(token && token === cronSecret);
-  if (!isTokenValid) {
-    return NextResponse.json(
-      { ok: false, error: 'Unauthorized: invalid bearer token' },
-      { status: 401 }
-    );
-  }
-
-  const isDev = process.env.NODE_ENV !== 'production';
-  const expectedDeployEnv = process.env.DEPLOY_ENV || 'production';
-  const deployEnvHeader = req.headers.get('x-deploy-env');
-  const isDeployEnvValid = deployEnvHeader ? deployEnvHeader === expectedDeployEnv : isDev;
-
-  const host = req.headers.get('host') || '';
-  const isLocalhost = host.includes('localhost') || host.includes('127.0.0.1');
-  const clerkAdmin = req.headers.get('x-clerk-admin') === 'true';
-
-  const isAuthorized =
-    (isTokenValid && isDeployEnvValid) ||
-    (isDev && isLocalhost && (clerkAdmin || isTokenValid));
-
-  if (!isAuthorized) {
-    return NextResponse.json(
-      { ok: false, error: 'Unauthorized: invalid cron secret or deploy env mismatch' },
-      { status: 401 }
-    );
-  }
-
-  // Rate Limiting: max 5 follow-ups processed per call
+export async function prepareDueFollowUpDrafts(options: { userId?: string } = {}): Promise<FollowUpDraftBatch> {
   const allDue = await submissionDb.listDueFollowUps();
+  const due = options.userId
+    ? allDue.filter((item) => item.user_id === options.userId)
+    : allDue;
   const maxBatch = 5;
-  const batchToProcess = allDue.slice(0, maxBatch);
-  const remaining = Math.max(0, allDue.length - maxBatch);
-  const processed: any[] = [];
+  const batch = due.slice(0, maxBatch);
+  const processed: ProcessedFollowUpDraft[] = [];
 
-  for (const item of batchToProcess) {
-    // Strictly ONE follow-up per application: double check status is still pending/scheduled
-    if (item.status === 'sent' || item.status === 'completed') {
-      continue;
-    }
-
-    const app = await submissionDb.getApplicationById(item.application_id);
+  for (const item of batch) {
+    const app = await submissionDb.getApplicationById(item.application_id, item.user_id);
     const profile = await onboardingDb.getProfile(item.user_id);
-    const candidateName = profile?.full_name || 'Jordan Hayes';
+    const formData = app?.form_data_json || {};
+    const globalForScout = globalThis as any;
+    const cachedJob = app ? globalForScout.__scoutJobs__?.get(app.job_id) : null;
+    const company = typeof formData.company === 'string' ? formData.company.trim() : cachedJob?.company || '';
+    const title = typeof formData.title === 'string' ? formData.title.trim() : cachedJob?.title || '';
+    const candidateName = profile?.full_name?.trim() || formData.personal?.fullName?.trim() || '';
+    const isDemoRecord = Boolean(
+      app?.status?.startsWith('demo_')
+      || typeof formData.demo_token === 'string'
+      || app?.confirmation_id?.startsWith('DEMO-')
+    );
+    const canPrepareDraft = Boolean(app && !isDemoRecord && company && title);
+    const emailBody = canPrepareDraft
+      ? generateFollowUpEmail({ candidateName, company, title })
+      : null;
 
-    let company = 'Enterprise Partner';
-    let title = 'Software Engineer';
-    const globalForScout = (globalThis as any).__scoutJobs__;
-    if (app && globalForScout?.has(app.job_id)) {
-      const j = globalForScout.get(app.job_id);
-      company = j.company || company;
-      title = j.title || title;
-    } else if (app?.form_data_json?.company) {
-      company = app.form_data_json.company;
-      title = app.form_data_json.title || title;
-    }
-
-    const submissionDate = app ? new Date(app.created_at).toLocaleDateString() : 'recent';
-    const confirmationId = app?.confirmation_id || `CONF-${item.application_id.slice(0, 6).toUpperCase()}`;
-
-    // Generate ~70-word follow-up email
-    const emailBody = generateFollowUpEmail({
-      candidateName,
-      company,
-      title,
-      submissionDate,
-      confirmationId,
-    });
-
-    // Mark follow_up status as sent
-    await submissionDb.completeFollowUp(item.id, 'sent');
-    item.status = 'sent';
-
-    // Dispatch email (logs to email_dispatch_logs, sends via Resend or stdout)
-    const toEmail = `careers@${company.toLowerCase().replace(/[^a-z0-9]/g, '') || 'company'}.com`;
-    const subject = `Following up on application for ${title} (${confirmationId})`;
-    await dispatchFollowUpEmail({
-      userId: item.user_id,
-      applicationId: item.application_id,
-      toEmail,
-      subject,
-      body: emailBody,
-    });
-
-    // Create notification with email view metadata
+    await submissionDb.completeFollowUp(item.id, 'completed');
     await submissionDb.createNotification({
       user_id: item.user_id,
       channel: 'web',
-      title: `Follow-up sent to ${company}`,
-      message: `Your 14-day touchpoint check-in for the ${title} role (${confirmationId}) has been dispatched.`,
+      title: emailBody ? `Follow-up draft ready: ${company}` : 'Follow-up reminder reviewed',
+      message: isDemoRecord
+        ? 'This is a local demo workflow, not an employer submission. No follow-up email was created or sent.'
+        : emailBody
+          ? 'A draft is ready for your review. CareerPilot did not send it to the employer.'
+          : 'Required candidate or job details were unavailable. No email was created or sent.',
       meta: {
         application_id: item.application_id,
         follow_up_id: item.id,
-        company,
-        title,
-        to_email: toEmail,
-        subject,
+        company: company || null,
+        title: title || null,
         email_body: emailBody,
-        status: 'sent',
+        status: 'completed_draft_only',
+        external_email_sent: false,
       },
     });
 
     processed.push({
       id: item.id,
       application_id: item.application_id,
-      company,
-      status: 'sent',
-      sent_at: new Date().toISOString(),
+      status: 'completed',
+      draft_available: Boolean(emailBody),
     });
   }
 
-  // Audit log entry for every cron invocation
+  return {
+    processed_count: processed.length,
+    remaining: Math.max(0, due.length - batch.length),
+    processed,
+    external_email_sent: false,
+  };
+}
+
+/** Cron-authenticated worker that prepares drafts and never sends email. */
+export async function executeFollowUpsCron(req: NextRequest) {
+  const simulateUnset = req.headers.get('x-simulate-unset-cron-secret') === 'true';
+  const cronSecret = simulateUnset ? undefined : process.env.CRON_SECRET;
+  if (!cronSecret) {
+    return NextResponse.json({ ok: false, error: 'CRON_SECRET_not_configured' }, { status: 500 });
+  }
+
+  const authHeader = req.headers.get('authorization');
+  if (!authHeader) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized: missing authorization header' }, { status: 401 });
+  }
+  const token = authHeader.replace(/^Bearer\s+/i, '');
+  if (!token || token !== cronSecret) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized: invalid bearer token' }, { status: 401 });
+  }
+
+  const isDev = process.env.NODE_ENV !== 'production';
+  const expectedDeployEnv = process.env.DEPLOY_ENV || 'production';
+  const deployEnvHeader = req.headers.get('x-deploy-env');
+  const isDeployEnvValid = deployEnvHeader ? deployEnvHeader === expectedDeployEnv : isDev;
+  if (!isDeployEnvValid) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized: deploy env mismatch' }, { status: 401 });
+  }
+
+  const batch = await prepareDueFollowUpDrafts();
+
   try {
-    await supabase.from('audit_logs').insert({
+    await supabaseAdmin.from('audit_logs').insert({
       user_id: 'cron-runner',
-      action: 'CRON_FOLLOW_UPS_INVOKED',
+      action: 'CRON_FOLLOW_UP_DRAFTS_PREPARED',
       details: {
-        actor: 'cron',
-        meta: {
-          processed: processed.length,
-          due_count: allDue.length,
-          timestamp: new Date().toISOString(),
-        },
-        processed: processed.length,
-        due_count: allDue.length,
-        remaining,
-        timestamp: new Date().toISOString(),
+        processed: batch.processed_count,
+        remaining: batch.remaining,
+        external_email_sent: false,
       },
     });
   } catch {
-    // Ignore in-memory fallback
+    // Audit persistence is best-effort; this worker remains draft-only.
   }
 
-  return NextResponse.json({
-    ok: true,
-    processed: processed.length,
-    remaining,
-    processed_count: processed.length,
-    remaining_count: remaining,
-    items: processed,
-    message: `Cron executed. Dispatched ${processed.length} follow-up email(s). ${remaining} remaining.`,
-  });
+  return NextResponse.json({ ok: true, ...batch });
 }

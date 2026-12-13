@@ -1,59 +1,65 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthUserId } from '@/lib/auth-user';
-import { onboardingDb, ProfileRecord } from '@/lib/onboarding-db';
+import { getAuthUserId, isAuthenticationError } from '@/lib/auth-user';
+import { onboardingDb, type ProfileRecord } from '@/lib/onboarding-db';
+
+const answerFields = [
+  'about_yourself',
+  'why_leaving',
+  'why_this_role',
+  'challenging_project',
+  'salary_statement',
+] as const;
+
+type AnswerField = (typeof answerFields)[number];
 
 export async function POST(req: NextRequest) {
   try {
     const userId = await getAuthUserId(req);
     const body = await req.json().catch(() => ({}));
+    const fieldRequested = body.field;
+
+    if (fieldRequested !== undefined && (typeof fieldRequested !== 'string' || !answerFields.includes(fieldRequested as AnswerField))) {
+      return NextResponse.json({ success: false, error: 'Unknown screening-answer field.' }, { status: 400 });
+    }
 
     const profile: Partial<ProfileRecord> = (await onboardingDb.getProfile(userId)) || {};
-    const fieldRequested = body.field as string | undefined;
+    const role = profile.current_title?.trim() || '[add your current or target role]';
+    const experience = typeof profile.years_experience === 'number' && Number.isFinite(profile.years_experience)
+      ? `${profile.years_experience} years (confirm this is accurate)`
+      : '[add years of experience only if known]';
 
-    const name = profile.full_name || 'I';
-    const role = profile.current_title || profile.target_roles?.[0] || 'Software Engineer';
-    const company = profile.current_company || 'my previous company';
-    const exp = profile.years_experience ? `${profile.years_experience} years` : 'several years';
-    const currency = profile.currency || 'INR';
-    const expectedCtc = profile.expected_ctc ? `${currency} ${profile.expected_ctc}` : 'market standard';
-
-    const answersMap: Record<string, string> = {
-      about_yourself: `I am a driven ${role} with ${exp} of hands-on experience building scalable applications. Over the course of my career at ${company}, I have specialized in building robust user-centric systems and integrating autonomous agents that streamline operations.`,
-
-      why_leaving: `I am looking for my next challenge to expand my engineering scope, work with forward-thinking teams, and lead high-impact initiatives in AI-augmented software products.`,
-
-      why_this_role: `This position directly aligns with my passion for cutting-edge engineering and autonomous workflows. My background as a ${role} equips me to immediately contribute to your engineering velocity and product reliability.`,
-
-      challenging_project: `At ${company}, I spearheaded the redesign of our core data processing pipeline, reducing latency by over 40% and implementing distributed error recovery that saved hours of manual intervention each week.`,
-
-      salary_statement: `Given my ${exp} of experience and targeted contributions to the team, my expected compensation is around ${expectedCtc}, though I remain flexible for the right opportunity and total compensation package.`,
+    // These are prompts, not AI-generated personal claims. Unknown facts stay
+    // as explicit placeholders for the candidate to complete or remove.
+    const answerTemplates: Record<AnswerField, string> = {
+      about_yourself: `Current role: ${role}\nExperience: ${experience}\nResume-backed strengths: [add two or three skills or accomplishments from your resume]\nMotivation: [add what you want the employer to know about you]`,
+      why_leaving: '[Add your actual reason for seeking a change. Keep details private if you prefer; do not use a reason that is not true for you.]',
+      why_this_role: '[Name a specific responsibility or requirement from the job listing, then explain how your own experience relates.]',
+      challenging_project: 'Situation: [describe a real project and its context]\nAction: [describe your own contribution]\nResult: [include a verified outcome or metric only if you know it]',
+      salary_statement: 'Target compensation: [enter your chosen amount or range and currency]\nFlexibility: [include only if this accurately reflects your position]',
     };
 
-    let resultAnswers: Record<string, string> = {};
+    const answers: Partial<Record<AnswerField, string>> = fieldRequested
+      ? { [fieldRequested as AnswerField]: answerTemplates[fieldRequested as AnswerField] }
+      : answerTemplates;
 
-    if (fieldRequested && answersMap[fieldRequested]) {
-      resultAnswers[fieldRequested] = answersMap[fieldRequested];
-      await onboardingDb.upsertScreeningAnswers(userId, {
-        [fieldRequested]: answersMap[fieldRequested],
-        ai_drafted: true,
-      });
-    } else {
-      resultAnswers = answersMap;
-      await onboardingDb.upsertScreeningAnswers(userId, {
-        ...answersMap,
-        ai_drafted: true,
-      });
-    }
+    await onboardingDb.upsertScreeningAnswers(userId, {
+      ...answers,
+      ai_drafted: false,
+    });
 
     return NextResponse.json({
       success: true,
-      answers: resultAnswers,
-      ai_drafted: true,
+      answers,
+      draft_type: 'editable_template',
+      ai_drafted: false,
     });
   } catch (error: unknown) {
+    if (isAuthenticationError(error)) {
+      return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
+    }
     console.error('[POST /api/ai/draft-answers] Error:', error);
     return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : 'AI drafting failed' },
+      { success: false, error: error instanceof Error ? error.message : 'Draft outline generation failed' },
       { status: 500 }
     );
   }

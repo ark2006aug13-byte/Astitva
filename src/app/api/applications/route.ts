@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserId } from '@/lib/auth-user';
 import { submissionDb } from '@/lib/submission-db';
-import { supabase } from '@/lib/supabase';
+import { jobPoolDb } from '@/lib/job-pool-db';
+import { supabaseAdmin } from '@/lib/supabase-admin';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,49 +18,32 @@ export async function GET(req: NextRequest) {
     // Enrich with job info and follow-ups
     const enriched = await Promise.all(
       apps.map(async (app) => {
-        let job = {
-          title: 'Software Engineer',
-          company: 'TechCorp',
-          location: 'Remote',
-          score: 85,
-        };
-
+        const jobRecord = await jobPoolDb.getJobById(app.job_id);
+        let matchScore: number | null = null;
         try {
-          const { data: jobRow } = await supabase
-            .from('jobs')
-            .select('title, company, location')
-            .eq('id', app.job_id)
-            .maybeSingle();
-
-          const { data: matchRow } = await supabase
+          const { data: matchRow, error } = await supabaseAdmin
             .from('job_matches')
             .select('score')
             .eq('job_id', app.job_id)
             .eq('user_id', userId)
             .maybeSingle();
-
-          if (jobRow) {
-            job = {
-              title: jobRow.title,
-              company: jobRow.company,
-              location: jobRow.location || 'Remote',
-              score: matchRow?.score || 80,
-            };
-          }
+          if (!error && typeof matchRow?.score === 'number') matchScore = matchRow.score;
         } catch {
-          // In-memory fallback
-          const globalForScout = globalThis as any;
-          if (globalForScout.__scoutJobs__?.has(app.job_id)) {
-            const j = globalForScout.__scoutJobs__.get(app.job_id);
-            const m = globalForScout.__scoutMatches__?.get(`${app.job_id}_${userId}`);
-            job = {
-              title: j.title,
-              company: j.company,
-              location: j.location,
-              score: m?.score || 80,
-            };
-          }
+          // Try the server-side per-user cache below.
         }
+        if (matchScore === null) {
+          const globalForScout = globalThis as any;
+          const memoryMatch = globalForScout.__scoutMatches__?.get(`${app.job_id}_${userId}`);
+          if (typeof memoryMatch?.score === 'number') matchScore = memoryMatch.score;
+        }
+        const job = jobRecord
+          ? {
+              title: jobRecord.title,
+              company: jobRecord.company,
+              location: jobRecord.location || null,
+              score: matchScore,
+            }
+          : null;
 
         const events = await submissionDb.getApplicationEvents(app.id);
         const followUp = await submissionDb.getFollowUpForApplication(app.id);

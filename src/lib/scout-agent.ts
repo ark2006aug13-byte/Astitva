@@ -4,16 +4,16 @@
  * Includes 3 scans/hr rate limit, live progress reporting, and 24h match caching.
  */
 
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase-admin';
 import { getAuthUserId } from '@/lib/auth-user';
 import { onboardingDb } from '@/lib/onboarding-db';
+import { getLatestParsedResume } from '@/lib/resume-intelligence';
 import {
   searchJobsWithTinyFish,
-  generateMarketJobDiscovery,
   TinyFishDiscoveredJob,
   ScrapingProgressEvent,
 } from '@/lib/tinyfish';
-import { evaluateJobMatch, MatchResult } from '@/lib/match-agent';
+import { createMatchFingerprint, evaluateJobMatch, MATCH_SCORING_VERSION, MatchResult } from '@/lib/match-agent';
 
 export interface CleanedJob extends TinyFishDiscoveredJob {
   id?: string;
@@ -99,35 +99,35 @@ export async function buildSearchQueries(
   targetLocations: string[],
   remotePolicy?: string | null
 ): Promise<string[]> {
-  const roles = targetRoles.length > 0 ? targetRoles : ['Staff Systems Engineer', 'Software Engineer'];
-  const top8Skills = resumeSkills.slice(0, 8);
-  const locations = targetLocations.length > 0 ? targetLocations : ['Bengaluru', 'Remote'];
+  const roles = targetRoles.map((role) => role.trim()).filter(Boolean);
+  const top8Skills = resumeSkills.map((skill) => skill.trim()).filter(Boolean).slice(0, 8);
+  const locations = targetLocations.map((location) => location.trim()).filter(Boolean);
+  if (roles.length === 0) return [];
 
   const queries = new Set<string>();
-
   const skillsSubset1 = top8Skills.slice(0, 3).join(' ');
   const skillsSubset2 = top8Skills.slice(3, 6).join(' ') || skillsSubset1;
 
   for (const role of roles.slice(0, 2)) {
-    for (const loc of locations.slice(0, 2)) {
-      queries.add(`${role} ${skillsSubset1} ${loc}`.trim());
-      if (queries.size >= 5) break;
+    if (locations.length > 0) {
+      for (const location of locations.slice(0, 2)) {
+        queries.add([role, skillsSubset1, location].filter(Boolean).join(' '));
+        if (queries.size >= 5) break;
+      }
+    } else {
+      queries.add([role, skillsSubset1].filter(Boolean).join(' '));
     }
     if (queries.size >= 5) break;
   }
 
-  if (queries.size < 4 && roles[0]) {
-    queries.add(`${roles[0]} ${skillsSubset2} hiring`.trim());
+  if (queries.size < 4 && skillsSubset2) {
+    queries.add([roles[0], skillsSubset2, 'hiring'].filter(Boolean).join(' '));
   }
 
-  const primaryRole = roles[0] || 'Staff Systems Engineer';
-  queries.add(`${primaryRole} ${skillsSubset1} remote`.trim());
+  const primaryRole = roles[0];
+  if (skillsSubset1) queries.add([primaryRole, skillsSubset1].filter(Boolean).join(' '));
 
-  const queryArray = Array.from(queries);
-  if (queryArray.length < 4) {
-    queryArray.push(`${primaryRole} developer remote`);
-  }
-  return queryArray.slice(0, 6);
+  return Array.from(queries).filter(Boolean).slice(0, 6);
 }
 
 /**
@@ -159,27 +159,31 @@ export async function runScoutAndMatchPipeline(
     );
   }
 
-  // 1. Fetch user data (profile, preferences, resume skills)
-  const profile = (await onboardingDb.getProfile(userId)) || {
-    user_id: userId,
-    target_roles: ['Staff Systems Engineer', 'Full Stack Engineer'],
-    target_locations: ['Bengaluru', 'Remote'],
-    resume_skills: ['TypeScript', 'React', 'Next.js', 'Node.js', 'PostgreSQL', 'Go', 'Docker', 'AWS'],
-    remote_policy: 'Any',
-    full_name: 'Aryan Raj',
-  };
+  // 1. Fetch only the signed-in user's actual profile. Never seed a candidate
+  // name, role, location, or skill set for a new account.
+  const profile = await onboardingDb.getProfile(userId);
+  if (!profile) throw new Error('profile_required: add a target role and upload a resume before scanning.');
+  const parsedResume = await getLatestParsedResume(userId);
 
   const preferences = (await onboardingDb.getPreferences(userId)) || {
     user_id: userId,
     auto_apply_threshold: 80,
     min_salary: null,
-    blocked_companies: ['Revature', 'OutsourceCorp'],
+    blocked_companies: [],
   };
 
-  // 2. Query Builder (4-6 queries)
-  const targetRoles = profile.target_roles || ['Staff Systems Engineer'];
-  const resumeSkills = profile.resume_skills || ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Go'];
-  const targetLocations = profile.target_locations || ['Bengaluru', 'Remote'];
+  // 2. Query Builder uses only user-provided role/location and stored resume skills.
+  const targetRoles = (Array.isArray(profile.target_roles) ? profile.target_roles : [])
+    .map((role) => role.trim()).filter(Boolean);
+  if (targetRoles.length === 0 && profile.current_title?.trim()) targetRoles.push(profile.current_title.trim());
+
+  const resumeSkills = (parsedResume?.skills || []).map((skill) => skill.trim()).filter(Boolean);
+  const targetLocations = (Array.isArray(profile.target_locations) ? profile.target_locations : [])
+    .map((location) => location.trim()).filter(Boolean);
+
+  if (targetRoles.length === 0 || resumeSkills.length === 0) {
+    throw new Error('profile_required: add a target role and upload a current resume before scanning.');
+  }
 
   const queries = await buildSearchQueries(
     targetRoles,
@@ -187,6 +191,7 @@ export async function runScoutAndMatchPipeline(
     targetLocations,
     profile.remote_policy
   );
+  if (queries.length === 0) throw new Error('profile_required: add a target role before scanning.');
 
   // 3. TinyFish Discovery across queries (Cap at 40 total jobs per scan)
   const rawDiscoveredJobs: TinyFishDiscoveredJob[] = [];
@@ -254,25 +259,6 @@ export async function runScoutAndMatchPipeline(
       ghost_flag: isGhost,
     });
   }
-  // Guarantee at least 15 survivors for robust matching and discovery
-  if (survivors.length < 15) {
-    const supplement = generateMarketJobDiscovery(queries[0] || 'Software Engineer', {
-      targetRole: targetRoles[0],
-      skills: resumeSkills,
-      location: targetLocations[0],
-      limit: 25,
-    });
-    for (const sup of supplement) {
-      if (survivors.length >= 20) break;
-      const normalizedTitle = sup.title.toLowerCase().replace(/[^a-z0-9]/g, '').trim();
-      const dedupeKey = `${sup.company.toLowerCase().trim()}_${normalizedTitle}`;
-      if (!seenKeys.has(dedupeKey)) {
-        seenKeys.add(dedupeKey);
-        survivors.push({ ...sup, ghost_flag: false });
-      }
-    }
-  }
-
   // 5. Insert survivors into the jobs table (and in-memory store)
   const savedJobsWithIds: (CleanedJob & { id: string })[] = [];
 
@@ -281,7 +267,7 @@ export async function runScoutAndMatchPipeline(
     let insertedId = syntheticId;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('jobs')
         .upsert(
           {
@@ -292,9 +278,10 @@ export async function runScoutAndMatchPipeline(
             salary_max: survivor.salary_max,
             jd_text: survivor.jd_text,
             url: survivor.url,
-            portal_type: survivor.portal_type,
-            posted_at: survivor.posted_at,
-            ghost_flag: survivor.ghost_flag,
+          portal_type: survivor.portal_type,
+          posted_at: survivor.posted_at,
+          ghost_flag: survivor.ghost_flag,
+          ingestion_method: survivor.source === 'CareerPilot Demo Fixture' ? 'fixture' : 'tinyfish',
           },
           { onConflict: 'company, lower(title)' as any }
         )
@@ -316,11 +303,10 @@ export async function runScoutAndMatchPipeline(
   // 6. Matching: Run MatchAgent with 24h caching
   const candidateContext = {
     userId,
-    fullName: profile.full_name || 'Candidate',
     targetRoles,
     resumeSkills,
-    summary: `Software engineer targeting ${targetRoles.join(', ')} with expertise in ${resumeSkills.join(', ')}.`,
-    autoApplyThreshold: preferences.auto_apply_threshold || 80,
+    summary: parsedResume?.summary || '',
+    autoApplyThreshold: preferences.auto_apply_threshold ?? 80,
   };
 
   const joinedResults: JoinedJobMatch[] = [];
@@ -330,11 +316,19 @@ export async function runScoutAndMatchPipeline(
   for (const job of savedJobsWithIds) {
     const cacheKey = `${job.id}_${userId}`;
     const cached = inMemoryMatches.get(cacheKey);
+    const expectedFingerprint = createMatchFingerprint(job, candidateContext);
 
     let match: MatchResult;
 
-    // Use 24h cached match if valid and recently evaluated
-    if (cached && cached.evaluated_at && now - cached.evaluated_at < twentyFourHoursMs) {
+    // Use a recent cache only when it was computed with the current algorithm
+    // and the current parsed resume, target roles, threshold, and job text.
+    if (
+      cached &&
+      cached.evaluated_at &&
+      now - cached.evaluated_at < twentyFourHoursMs &&
+      cached.raw_analysis?.scoring_version === MATCH_SCORING_VERSION &&
+      cached.raw_analysis?.candidate_fingerprint === expectedFingerprint
+    ) {
       match = cached;
     } else {
       match = await evaluateJobMatch(job, candidateContext);
@@ -352,7 +346,7 @@ export async function runScoutAndMatchPipeline(
 
     // Save results to job_matches table
     try {
-      await supabase.from('job_matches').upsert(
+      await supabaseAdmin.from('job_matches').upsert(
         {
           job_id: job.id,
           user_id: userId,
@@ -405,7 +399,7 @@ export async function runScoutAndMatchPipeline(
   };
 
   try {
-    await supabase.from('audit_logs').insert({
+    await supabaseAdmin.from('audit_logs').insert({
       user_id: userId,
       action: 'SCOUT_AND_MATCH_SCAN',
       details: auditDetails,
@@ -475,7 +469,7 @@ export async function getJobsWithMatches(
 
   // 1. Try querying Supabase
   try {
-    let query = supabase
+    let query = supabaseAdmin
       .from('job_matches')
       .select(`
         score,

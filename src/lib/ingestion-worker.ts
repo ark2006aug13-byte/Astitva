@@ -4,7 +4,7 @@
  * Implements 60-call budget guard, closed/ghost detection, company enrichment, and fresh-match alerts.
  */
 
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase-admin';
 import {
   jobPoolDb,
   PoolJob,
@@ -16,7 +16,6 @@ import {
   JOB_SOURCES,
   pickIngestionQueries,
   generateFixturePoolBatch,
-  TOP_40_COMPANIES,
 } from '@/lib/sources';
 import {
   searchJobsWithTinyFish,
@@ -25,9 +24,11 @@ import {
   resetTinyFishCallsCount,
   detectPortalType,
 } from '@/lib/tinyfish';
-import { getEmbedding, cosineSimilarity } from '@/lib/pinecone';
+import { getEmbedding } from '@/lib/pinecone';
 import { onboardingDb } from '@/lib/onboarding-db';
 import { submissionDb } from '@/lib/submission-db';
+import { getLatestParsedResume } from '@/lib/resume-intelligence';
+import { evaluateJobMatch } from '@/lib/match-agent';
 
 export interface IngestionOptions {
   forceSource?: string;
@@ -97,9 +98,15 @@ export async function executeIngestionRun(options: IngestionOptions = {}): Promi
       ingestionMethod = 'tinyfish';
       runMethod = 'tinyfish_live';
     } else {
-      console.warn("FALLBACK: fixtures in use - TINYFISH_API_KEY missing");
       ingestionMethod = 'fixture';
-      runMethod = 'fixture';
+      if (process.env.NODE_ENV === 'production') {
+        console.warn('Live job ingestion is not configured; fixture listings are disabled in production.');
+        runStatus = 'partial';
+        runMethod = 'failed';
+      } else {
+        console.warn('Development-only job fixtures are in use; these are not live openings.');
+        runMethod = 'fixture';
+      }
     }
 
     for (const query of activeQueries) {
@@ -131,8 +138,7 @@ export async function executeIngestionRun(options: IngestionOptions = {}): Promi
             throw err;
           }
         }
-      } else {
-        // Fixture adapter allowed ONLY when env.tinyfish is false
+      } else if (process.env.NODE_ENV !== 'production') {
         const fixtureBatch = generateFixturePoolBatch(query, 12);
         rawBatch = fixtureBatch;
       }
@@ -150,18 +156,18 @@ export async function executeIngestionRun(options: IngestionOptions = {}): Promi
           canonical_key: canonicalKey,
           title: rawJob.title,
           company: rawJob.company,
-          location: rawJob.location || 'Remote',
+          location: rawJob.location ?? '',
           is_remote: rawJob.is_remote ?? (rawJob.location || '').toLowerCase().includes('remote'),
           category,
-          salary_min: rawJob.salary_min || normSalary.normMin,
-          salary_max: rawJob.salary_max || normSalary.normMax,
+          salary_min: rawJob.salary_min ?? normSalary.normMin,
+          salary_max: rawJob.salary_max ?? normSalary.normMax,
           salary_norm_min: normSalary.normMin,
           salary_norm_max: normSalary.normMax,
           jd_text: rawJob.jd_text,
           url: rawJob.url,
           source_urls: rawJob.url ? [rawJob.url] : [],
           portal_type: portal,
-          posted_at: rawJob.posted_at || new Date().toISOString(),
+          posted_at: rawJob.posted_at ?? '',
           ghost_flag: Boolean(rawJob.ghost_flag),
           ingestion_method: ingestionMethod,
         });
@@ -205,13 +211,15 @@ export async function executeIngestionRun(options: IngestionOptions = {}): Promi
       if (!existingProfile || isStale) {
         try {
           const enriched = await researchCompanyWithTinyFish(company);
-          await jobPoolDb.upsertCompanyProfile({
-            name: company,
-            size: enriched.size,
-            industry: enriched.industry,
-            tech_stack: enriched.tech_stack,
-            website: enriched.website,
-          });
+          if (enriched) {
+            await jobPoolDb.upsertCompanyProfile({
+              name: company,
+              size: enriched.size,
+              industry: enriched.industry,
+              tech_stack: enriched.tech_stack,
+              website: enriched.website,
+            });
+          }
         } catch {
           // Graceful fallback
         }
@@ -242,7 +250,7 @@ export async function executeIngestionRun(options: IngestionOptions = {}): Promi
 
     // 9. Log Audit Event
     try {
-      await supabase.from('audit_logs').insert({
+      await supabaseAdmin.from('audit_logs').insert({
         actor: 'ingestion-worker',
         action: 'CENTRAL_POOL_INGESTION',
         details: {
@@ -290,130 +298,60 @@ export async function executeIngestionRun(options: IngestionOptions = {}): Promi
  */
 async function dispatchFreshMatchAlerts(newJobs: PoolJob[]): Promise<number> {
   let totalDispatched = 0;
+  // Only profiles loaded from authenticated user-owned data participate. No
+  // seeded/sample user ids are included, and this alert path never queues an
+  // application or contacts an employer.
+  const userIds = await onboardingDb.listUserIds();
 
-  // Retrieve active user preferences & profiles
-  const registeredIds = await onboardingDb.listUserIds();
-  const sampleUsers = Array.from(new Set(['test-verifier-user', 'user-copilot', 'user-autopilot', ...registeredIds]));
-  const globalStore = (globalThis as any).__submissionStore__;
-  if (globalStore?.applications) {
-    for (const app of globalStore.applications.values()) {
-      if (app.user_id && !sampleUsers.includes(app.user_id)) {
-        sampleUsers.push(app.user_id);
-      }
-    }
-  }
-
-  for (const userId of sampleUsers) {
+  for (const userId of userIds) {
     try {
-      const profile = await onboardingDb.getProfile(userId);
-      const preferences = await onboardingDb.getPreferences(userId);
-      if (!profile || !preferences) continue;
+      const [profile, preferences, parsedResume] = await Promise.all([
+        onboardingDb.getProfile(userId),
+        onboardingDb.getPreferences(userId),
+        getLatestParsedResume(userId),
+      ]);
+      const resumeSkills = parsedResume?.skills || [];
+      const targetRoles = Array.isArray(profile?.target_roles)
+        ? profile.target_roles.map((role) => role.trim()).filter(Boolean)
+        : [];
+      if (!profile || !preferences || resumeSkills.length === 0) continue;
 
-      const userSummary = `Skills: ${(profile.resume_skills || []).join(', ')}. Roles: ${(profile.target_roles || []).join(', ')}`;
-      const userVector = await getEmbedding(userSummary);
-
-      // Score new jobs against user profile & verified skills
-      const scoredNewJobs: Array<{ job: PoolJob; score: number }> = [];
-
-      for (const job of newJobs.slice(0, 15)) {
-        const jobVector = await getEmbedding(job.jd_text);
-        const sim = cosineSimilarity(userVector, jobVector);
-
-        // Role match bonus
-        const targetRoles = profile.target_roles || [];
-        const titleLower = (job.title || '').toLowerCase();
-        let roleScore = 0;
-        for (const role of targetRoles) {
-          const rLower = role.toLowerCase().trim();
-          if (titleLower.includes(rLower) || rLower.includes(titleLower)) {
-            roleScore = 35;
-            break;
-          }
-          const words = rLower.split(/\s+/).filter((w) => w.length > 3);
-          const matchedWords = words.filter((w) => titleLower.includes(w));
-          if (matchedWords.length > 0) {
-            roleScore = Math.max(roleScore, Math.round((matchedWords.length / words.length) * 30));
-          }
-        }
-
-        // Calculate skill overlap
-        const candSkills = profile.resume_skills || [];
-        let matchCount = 0;
-        const jdLower = `${job.jd_text} ${job.title}`.toLowerCase();
-        for (const sk of candSkills) {
-          if (jdLower.includes(sk.toLowerCase().trim())) matchCount++;
-        }
-        const skillRatio = candSkills.length > 0 ? matchCount / candSkills.length : 0;
-        const skillScore = Math.round(skillRatio * 45);
-        const vectorScore = Math.round(sim * 25);
-
-        let matchScore = roleScore + skillScore + vectorScore;
-        if (roleScore >= 25 && matchCount >= 2) {
-          matchScore = Math.max(matchScore, 85);
-        } else if (matchCount >= 2 || roleScore >= 20) {
-          matchScore = Math.max(matchScore, 75);
-        }
-        matchScore = Math.min(100, Math.max(30, matchScore));
-
-        scoredNewJobs.push({ job, score: matchScore });
-      }
-
-      scoredNewJobs.sort((a, b) => b.score - a.score);
-
-      const threshold = preferences.auto_apply_threshold || 80;
-      const alertTarget = threshold - 5;
+      const candidateContext = {
+        userId,
+        targetRoles,
+        resumeSkills,
+        summary: parsedResume?.summary || '',
+        autoApplyThreshold: preferences.auto_apply_threshold ?? 80,
+      };
+      const threshold = preferences.auto_apply_threshold ?? 80;
       let userAlertCount = 0;
 
-      for (const item of scoredNewJobs) {
-        if (userAlertCount >= 3) break; // Capped at 3 alerts per user per run
+      for (const job of newJobs.slice(0, 15)) {
+        if (userAlertCount >= 3) break;
+        const match = await evaluateJobMatch(job, candidateContext);
+        if (match.score < threshold || match.score <= 0) continue;
 
-        if (item.score >= alertTarget) {
-          userAlertCount++;
-          totalDispatched++;
-
-          const postAge = 'today';
-          // 1. Create notification
-          await submissionDb.createNotification({
-            user_id: userId,
-            channel: 'web',
-            title: `New ${item.score}% match at ${item.job.company}!`,
-            message: `A new role matching your profile was posted ${postAge} at ${item.job.company} (${item.job.title}).`,
-            meta: {
-              job_id: item.job.id,
-              score: item.score,
-              company: item.job.company,
-              title: item.job.title,
-            },
-          });
-
-          // 2. If mode === autopilot, queue draft automatically
-          if (preferences.mode === 'autopilot') {
-            try {
-              const draft = await submissionDb.createApplication({
-                user_id: userId,
-                job_id: item.job.id,
-                status: 'draft',
-                form_data_json: {
-                  company: item.job.company,
-                  title: item.job.title,
-                  auto_queued: true,
-                  score: item.score,
-                },
-              });
-
-              await submissionDb.addApplicationEvent(draft.id, 'autopilot_draft_queued', {
-                score: item.score,
-                threshold,
-                company: item.job.company,
-              });
-            } catch {
-              // Ignore duplicate
-            }
-          }
-        }
+        userAlertCount++;
+        totalDispatched++;
+        const isFixture = job.ingestion_method === 'fixture';
+        await submissionDb.createNotification({
+          user_id: userId,
+          channel: 'web',
+          title: `${isFixture ? 'Sample listing' : 'Profile match'}: ${job.company}`,
+          message: isFixture
+            ? `A CareerPilot sample listing for ${job.title} has ${match.score}% weighted overlap with your parsed resume/profile. It is not a verified live opening; no draft or employer submission was created.`
+            : `${job.title} at ${job.company} has ${match.score}% weighted overlap with your parsed resume/profile. Review the source listing; this alert did not create a draft or submit an application.`,
+          meta: {
+            job_id: job.id,
+            score: match.score,
+            matched_skills: match.matched_skills,
+            ingestion_method: job.ingestion_method || 'unknown',
+            external_submission: false,
+          },
+        });
       }
     } catch (err) {
-      console.warn(`[Ingestion Alerts] Notice for user ${userId}:`, err);
+      console.warn(`[Ingestion Alerts] Skipping user ${userId}:`, err);
     }
   }
 

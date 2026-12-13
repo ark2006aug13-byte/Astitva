@@ -1,97 +1,55 @@
+import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
-import { onboardingDb } from '@/lib/onboarding-db';
+import {
+  createDemoSessionToken,
+  demoSessionCookieName,
+  demoSessionTtlSeconds,
+} from '@/lib/auth-user';
 
 export async function POST(req: NextRequest) {
   try {
-    let email = 'demo.candidate@careerpilot.ai';
-    let name = 'Aryan Raj';
+    const body = await req.json().catch(() => ({}));
+    const email = typeof body.email === 'string' ? body.email.trim().slice(0, 254) : '';
+    const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
 
-    try {
-      const body = await req.json();
-      if (body.email) email = body.email;
-      if (body.name) name = body.name;
-    } catch {
-      // Body is optional
-    }
-
-    const demoUserId = 'demo-user-123';
-
-    // 1. Ensure Demo Profile exists and is marked as onboarding_complete: true
-    await onboardingDb.upsertProfile(demoUserId, {
-      user_id: demoUserId,
-      full_name: name,
-      current_company: 'TechScale Systems',
-      current_title: 'Staff Systems Engineer',
-      years_experience: 6,
-      current_ctc: 3800000,
-      expected_ctc: 5200000,
-      currency: 'INR',
-      target_roles: ['Staff Systems Engineer', 'Senior Full Stack Engineer', 'Principal Architect'],
-      target_locations: ['Bengaluru', 'Remote'],
-      resume_skills: [
-        'TypeScript',
-        'Node.js',
-        'React',
-        'Next.js',
-        'Go',
-        'System Design',
-        'PostgreSQL',
-        'Docker',
-        'AWS',
-        'Kubernetes',
-      ],
-      onboarding_complete: true,
-    });
-
-    // 2. Ensure Preferences
-    await onboardingDb.upsertPreferences(demoUserId, {
-      user_id: demoUserId,
-      mode: 'copilot',
-      auto_apply_threshold: 80,
-      daily_cap: 5,
-      min_salary: 3000000,
-      notify_email: true,
-      notify_whatsapp: false,
-      notify_telegram: false,
-    });
-
-    // 3. Ensure Screening Answers
-    await onboardingDb.upsertScreeningAnswers(demoUserId, {
-      user_id: demoUserId,
-      authorized_to_work: true,
-      requires_sponsorship: false,
-      about_yourself:
-        'Experienced Staff Systems Engineer specializing in distributed architectures, TypeScript, Go, and high-scale systems.',
-      ai_drafted: false,
-    });
-
+    // Each visitor receives a separate identity with an empty profile. No shared
+    // demo account or sample resume data is exposed to the browser.
+    const demoUserId = `demo-${randomUUID()}`;
+    const token = createDemoSessionToken(demoUserId);
     const response = NextResponse.json({
       success: true,
       redirect: '/dashboard',
-      user: {
-        id: demoUserId,
-        email,
-        name,
-      },
+      user: { id: demoUserId, email, name },
     });
 
-    // 4. Set persistent session cookie cp_user_id
-    response.cookies.set('cp_user_id', demoUserId, {
+    response.cookies.set(demoSessionCookieName, token, {
       path: '/',
-      maxAge: 60 * 60 * 24 * 7, // 7 days
+      maxAge: demoSessionTtlSeconds,
       sameSite: 'lax',
-      httpOnly: false, // Accessible to client scripts if needed
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
     });
+    response.cookies.delete('cp_user_id');
 
     return response;
   } catch (error: unknown) {
     console.error('[POST /api/auth/demo-login] Error:', error);
     return NextResponse.json(
-      {
-        success: false,
-        error: error instanceof Error ? error.message : 'Demo login failed',
-      },
-      { status: 500 }
+      { success: false, error: 'Could not start the workspace session.' },
+      { status: 503 }
     );
   }
+}
+
+export async function DELETE() {
+  const response = NextResponse.json({ success: true });
+  response.cookies.set(demoSessionCookieName, '', {
+    path: '/',
+    maxAge: 0,
+    sameSite: 'lax',
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+  });
+  response.cookies.delete('cp_user_id');
+  return response;
 }
