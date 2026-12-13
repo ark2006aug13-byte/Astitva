@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthUserId } from '@/lib/auth-user';
+import { getAuthUserId, isAuthenticationError } from '@/lib/auth-user';
 import { runScoutAndMatchPipeline } from '@/lib/scout-agent';
 
 export const dynamic = 'force-dynamic';
@@ -29,13 +29,20 @@ export async function POST(req: NextRequest) {
       last_scan_timestamp: result.last_scan_timestamp,
     });
   } catch (error: any) {
+    if (isAuthenticationError(error)) {
+      return NextResponse.json({ ok: false, error: 'Authentication required.' }, { status: 401 });
+    }
     console.error('Scout & Match scan error:', error);
-    const message = error?.message || 'Failed to run scout & match scan';
-    const isRateLimit = message.includes('rate limit');
+    const message = error instanceof Error ? error.message : 'Failed to run scout & match scan';
+    const isRateLimit = message.toLowerCase().includes('rate limit');
+    const needsProfile = message.startsWith('profile_required:');
 
     return NextResponse.json(
-      { ok: false, error: message },
-      { status: isRateLimit ? 429 : 500 }
+      {
+        ok: false,
+        error: needsProfile ? message.replace(/^profile_required:\s*/, '') : message,
+      },
+      { status: isRateLimit ? 429 : needsProfile ? 400 : 500 }
     );
   }
 }

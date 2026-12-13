@@ -151,14 +151,14 @@ export function classifyEmail(email: RawEmailMessage): ClassificationResult {
   if (text.includes('offer of employment') || text.includes('extend an official offer') || text.includes('annual ctc')) {
     const salaryMatch = email.body.match(/(₹[\d,]+\s*(?:inr)?|\$[\d,]+(?:\s*usd)?|[\d,]+\s*(?:lpa|ctc))/i);
     const companyMatch = email.body.match(/at\s+([A-Z][a-zA-Z0-9]+)/) || email.subject.match(/at\s+([A-Z][a-zA-Z0-9]+)/);
-    const company = companyMatch ? companyMatch[1] : 'NovaCloud';
+    const company = companyMatch ? companyMatch[1].trim() : 'Unknown';
 
     return {
       type: 'offer',
-      confidence: 0.96,
+      confidence: company !== 'Unknown' ? 0.9 : 0.72,
       extracted: {
         company,
-        salary: salaryMatch ? salaryMatch[0] : '₹32,00,000 INR',
+        ...(salaryMatch ? { salary: salaryMatch[0] } : {}),
       },
     };
   }
@@ -171,7 +171,7 @@ export function classifyEmail(email: RawEmailMessage): ClassificationResult {
     text.includes('unfortunate')
   ) {
     const companyMatch = email.subject.match(/with\s+([A-Z][a-zA-Z0-9]+)/i) || email.body.match(/at\s+([A-Z][a-zA-Z0-9]+)/i);
-    const company = companyMatch ? companyMatch[1] : 'Stripe';
+    const company = companyMatch ? companyMatch[1].trim() : 'Unknown';
 
     // Extract mentioned skill reason (if any)
     let reason: string | undefined = undefined;
@@ -201,36 +201,33 @@ export function classifyEmail(email: RawEmailMessage): ClassificationResult {
     text.includes('interviewer:')
   ) {
     const companyMatch =
-      email.subject.match(/at\s+([A-Za-z0-9\s&]+?)(?:\s*\(|$|\.|\n)/i) ||
-      email.body.match(/at\s+([A-Za-z0-9\s&]+?)(?:\s*\(|$|\.|\n)/i);
-    const company = companyMatch ? companyMatch[1].trim() : 'Razorpay';
+      email.subject.match(/\bat\s+([A-Za-z0-9][A-Za-z0-9\s&.-]*?)(?:\s*\(|$|\.|\n)/i) ||
+      email.body.match(/\bat\s+([A-Za-z0-9][A-Za-z0-9\s&.-]*?)(?:\s*\(|$|\.|\n)/i);
+    const company = companyMatch ? companyMatch[1].trim() : 'Unknown';
 
     const roundMatch = email.body.match(/Round\s+(\d+)/i) || email.subject.match(/Round\s+(\d+)/i);
-    const roundNumber = roundMatch ? parseInt(roundMatch[1], 10) : 2;
-
+    const roundNumber = roundMatch ? Number.parseInt(roundMatch[1], 10) : undefined;
     const roundTypeMatch = email.body.match(/Round\s+\d+:\s*([^\n•]+)/i);
-    const roundType = roundTypeMatch ? roundTypeMatch[1].trim() : 'Technical Deep Dive';
-
     const interviewerMatch = email.body.match(/Interviewer:\s*([^\n•]+)/i);
-    const interviewerName = interviewerMatch ? interviewerMatch[1].trim() : 'Arjun Sharma, Principal Architect';
-
     const formatMatch = email.body.match(/Format:\s*([^\n•]+)/i);
-    const format = formatMatch ? formatMatch[1].trim() : 'Google Meet video call';
-
-    const focusAreas = ['System Design', 'Distributed Systems', 'TypeScript architecture'];
-    const scheduledAt = new Date(Date.now() + 3 * 86400000).toISOString();
+    const focusMatch = email.body.match(/(?:Core\s+)?Focus Areas?:\s*([^\n]+)/i);
+    const scheduledMatch = email.body.match(/(?:Date(?:\s*&\s*Time)?|Scheduled(?:\s+for)?):\s*([^\n•]+)/i);
+    const scheduledTime = scheduledMatch ? Date.parse(scheduledMatch[1].trim()) : Number.NaN;
+    const focusAreas = focusMatch
+      ? focusMatch[1].split(/[,;•]/).map((area) => area.trim()).filter(Boolean)
+      : [];
 
     return {
       type: 'interview',
-      confidence: 0.98,
+      confidence: company !== 'Unknown' ? 0.9 : 0.72,
       extracted: {
         company,
-        round_number: roundNumber,
-        round_type: roundType,
-        interviewer_name: interviewerName,
-        format,
-        focus_areas: focusAreas,
-        scheduled_at: scheduledAt,
+        ...(roundNumber ? { round_number: roundNumber } : {}),
+        ...(roundTypeMatch ? { round_type: roundTypeMatch[1].trim() } : {}),
+        ...(interviewerMatch ? { interviewer_name: interviewerMatch[1].trim() } : {}),
+        ...(formatMatch ? { format: formatMatch[1].trim() } : {}),
+        ...(focusAreas.length ? { focus_areas: focusAreas } : {}),
+        ...(Number.isFinite(scheduledTime) ? { scheduled_at: new Date(scheduledTime).toISOString() } : {}),
       },
     };
   }
@@ -356,28 +353,16 @@ export async function classifyEmailWithProvenance(email: RawEmailMessage): Promi
  * Generates an exact ~80 word polite feedback request draft for rejections with a specific skill
  */
 export function generateFeedbackRequestDraft(candidateName: string, company: string, skill: string): string {
-  return `Dear Hiring Team at ${company},
-
-Thank you for the update regarding my recent application. While I am naturally disappointed not to be moving forward, I sincerely appreciate your thoughtful interview process and the team's time.
-
-I noted your feedback regarding deeper depth in ${skill}. As I continually seek to elevate my engineering craftsmanship, could you share any specific architectural gaps observed? I would be grateful for any pointers to guide my ongoing development.
-
-Warm regards,
-${candidateName}`;
+  const signature = candidateName.trim() ? `Kind regards,\n${candidateName.trim()}` : 'Kind regards,';
+  return `Dear Hiring Team at ${company},\n\nThank you for the update. If you are able to share any specific feedback related to ${skill}, I would appreciate the guidance.\n\n${signature}`;
 }
 
 /**
  * Generates an exact ~80 word generic polite feedback request draft when no skill was mentioned (Fix 7)
  */
 export function generateGenericFeedbackDraft(candidateName: string, company: string): string {
-  return `Dear Hiring Team at ${company},
-
-Thank you for taking the time to review my recent application and interview materials. While I am naturally disappointed not to be moving forward, I sincerely appreciate your thoughtful process and the engineering team's consideration.
-
-As I continually seek to elevate my engineering craftsmanship and grow as a software professional, could you share any high-level feedback or architectural pointers from your evaluation? I would be genuinely grateful for any insights to inform my ongoing development.
-
-Warm regards,
-${candidateName}`;
+  const signature = candidateName.trim() ? `Kind regards,\n${candidateName.trim()}` : 'Kind regards,';
+  return `Dear Hiring Team at ${company},\n\nThank you for the update. If you are able to share any general feedback, I would appreciate any guidance you can provide.\n\n${signature}`;
 }
 
 /**
@@ -394,7 +379,22 @@ export async function runSentinelEmailSync(
   interviews_created: number;
   rejections_processed: number;
   offers_created: number;
+  source: 'development_fixture' | 'provided_email' | 'none';
 }> {
+  const isFixtureInbox = !options.customEmails;
+  if (isFixtureInbox && process.env.NODE_ENV === 'production') {
+    return {
+      ok: true,
+      skipped: 'email_provider_not_configured',
+      synced_count: 0,
+      classifications: [],
+      interviews_created: 0,
+      rejections_processed: 0,
+      offers_created: 0,
+      source: 'none',
+    };
+  }
+
   // Concurrent sync lock check (Fix 7)
   if (!options.skipLock) {
     const acquired = await postApplyDb.acquireSyncLock(userId);
@@ -407,13 +407,14 @@ export async function runSentinelEmailSync(
         interviews_created: 0,
         rejections_processed: 0,
         offers_created: 0,
+        source: 'none',
       };
     }
   }
 
   try {
-    // 1. Fetch emails (Custom emails, Mock inbox generator, or Gmail API)
-    const rawEmails = options.customEmails || generateMockInbox(userId);
+    // Development-only preview fixtures are used only after the user explicitly requests a sync.
+    const rawEmails = options.customEmails ?? generateMockInbox(userId);
     const classifications: Array<{ message_id: string; type: EmailClassifiedType; company: string }> = [];
 
     let interviewsCreated = 0;
@@ -427,13 +428,25 @@ export async function runSentinelEmailSync(
         classifications.push({
           message_id: existing.message_id,
           type: existing.classified_type,
-          company: existing.extracted_json?.company || 'Company',
+          company: existing.extracted_json?.company || 'Unknown',
         });
         continue;
       }
 
-      // 3. Classify with provenance and record classifier_audit_logs entry (Fix 2 & 7)
-      const { result: rawClassification, audit } = await classifyEmailWithProvenance(email);
+      // Never send synthetic fixture emails to an external classifier.
+      const fixtureClassification = isFixtureInbox ? classifyEmail(email) : null;
+      const { result: rawClassification, audit } = isFixtureInbox
+        ? {
+            result: fixtureClassification!,
+            audit: {
+              prompt_tokens: 0,
+              completion_tokens: 0,
+              model_used: 'deterministic-demo-fixture',
+              raw_response_snippet: JSON.stringify(fixtureClassification).slice(0, 500),
+              method: 'fallback' as const,
+            },
+          }
+        : await classifyEmailWithProvenance(email);
       await postApplyDb.saveClassifierAudit({
         message_id: email.message_id,
         prompt_tokens: audit.prompt_tokens,
@@ -451,8 +464,9 @@ export async function runSentinelEmailSync(
         };
       }
 
-      // Edge case guard: No interview row may exist without company
-      if (classification.type === 'interview' && !classification.extracted.company) {
+      // Do not create employer-related records when the company could not be extracted.
+      if (classification.type !== 'other'
+        && (!classification.extracted.company || classification.extracted.company.trim().toLowerCase() === 'unknown')) {
         classification.type = 'other';
       }
 
@@ -490,43 +504,41 @@ export async function runSentinelEmailSync(
           );
         });
         companyApps.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
-        const matchedApp = companyApps.find((a) => a.status !== 'rejected') || null;
+        const matchedApp = isFixtureInbox ? null : companyApps.find((a) => a.status !== 'rejected') || null;
 
         // Insert interview row
         const interview = await postApplyDb.createInterview({
           application_id: matchedApp?.id || null,
           user_id: userId,
           company,
-          round_number: classification.extracted.round_number || 1,
-          round_type: classification.extracted.round_type || 'Technical Round',
-          scheduled_at: classification.extracted.scheduled_at || new Date(Date.now() + 3 * 86400000).toISOString(),
-          interviewer_name: classification.extracted.interviewer_name || 'Hiring Lead',
-          format: classification.extracted.format || 'Video Call',
-          focus_areas: classification.extracted.focus_areas || ['System Architecture', 'Coding'],
+          round_number: classification.extracted.round_number ?? null,
+          round_type: classification.extracted.round_type ?? null,
+          scheduled_at: classification.extracted.scheduled_at ?? null,
+          interviewer_name: classification.extracted.interviewer_name ?? null,
+          format: classification.extracted.format ?? null,
+          focus_areas: classification.extracted.focus_areas || [],
         });
 
         if (matchedApp) {
-          // Move matching application to confirmed if needed
-          if (matchedApp.status !== 'confirmed') {
-            await submissionDb.updateApplication(matchedApp.id, { status: 'confirmed' });
+          // An invitation is an interview signal; it is not proof that CareerPilot submitted the application.
+          if (matchedApp.status !== 'interview') {
+            await submissionDb.updateApplication(matchedApp.id, { status: 'interview' });
           }
 
-          // Create standard interview notification
           await submissionDb.createNotification({
             user_id: userId,
             channel: 'web',
-            title: `Interview at ${company} - War Room ready`,
-            message: `Round ${interview.round_number} (${interview.round_type}) is scheduled. Your dossier and 7-day study plan are ready.`,
-            meta: { interview_id: interview.id, company },
+            title: `${isFixtureInbox ? '[DEMO] ' : ''}Interview invitation recorded: ${company}`,
+            message: `${isFixtureInbox ? 'Development fixture: ' : ''}Round ${interview.round_number || 'unspecified'}${interview.round_type ? ` (${interview.round_type})` : ''} was recorded. Verify details against the source email.`,
+            meta: { interview_id: interview.id, company, source: options.customEmails ? 'provided_email' : 'development_fixture' },
           });
         } else {
-          // Orphan interview notification (Fix 7)
           await submissionDb.createNotification({
             user_id: userId,
             channel: 'web',
-            title: `Interview at ${company} - no matching application found`,
-            message: `We detected an interview invitation from ${company}, but couldn't find a corresponding application. War Room has been prepared with intelligence for this company.`,
-            meta: { interview_id: interview.id, company, orphan: true },
+            title: `${isFixtureInbox ? '[DEMO] ' : ''}Interview signal: ${company}`,
+            message: `${isFixtureInbox ? 'Development fixture. ' : ''}An interview invitation was classified, but no matching application record was found. Verify the source email and details.`,
+            meta: { interview_id: interview.id, company, orphan: true, source: options.customEmails ? 'provided_email' : 'development_fixture' },
           });
         }
 
@@ -551,10 +563,10 @@ export async function runSentinelEmailSync(
           );
         });
         companyApps.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
-        const matchedApp = companyApps.find((a) => a.status !== 'rejected') || null;
+        const matchedApp = isFixtureInbox ? null : companyApps.find((a) => a.status !== 'rejected') || null;
 
-        const reapplyAfter = new Date(Date.now() + 90 * 86400000).toISOString();
-        if (matchedApp) {
+        const reapplyAfter = isFixtureInbox ? null : new Date(Date.now() + 90 * 86400000).toISOString();
+        if (matchedApp && reapplyAfter) {
           await submissionDb.updateApplication(matchedApp.id, {
             status: 'rejected',
             reapply_after: reapplyAfter,
@@ -562,12 +574,12 @@ export async function runSentinelEmailSync(
         }
 
         const profile = await onboardingDb.getProfile(userId);
-        const candidateName = profile?.full_name || 'Jordan Hayes';
+        const candidateName = profile?.full_name?.trim() || '';
 
         // Rejection without reason: if email text doesn't mention a specific skill, do NOT append to learning_skills (Fix 7)
         let feedbackDraft: string;
         if (namedSkill && namedSkill.trim()) {
-          await postApplyDb.appendLearningSkill(userId, namedSkill.trim());
+          if (!isFixtureInbox) await postApplyDb.appendLearningSkill(userId, namedSkill.trim());
           feedbackDraft = generateFeedbackRequestDraft(candidateName, company, namedSkill.trim());
         } else {
           feedbackDraft = generateGenericFeedbackDraft(candidateName, company);
@@ -577,52 +589,53 @@ export async function runSentinelEmailSync(
         await submissionDb.createNotification({
           user_id: userId,
           channel: 'web',
-          title: `Update from ${company}`,
-          message: `Your application status was updated to rejected. Cool-off period active until ${new Date(reapplyAfter).toLocaleDateString()}.${
-            namedSkill ? ` Added "${namedSkill}" to your learning skills.` : ''
-          }`,
+          title: `${isFixtureInbox ? '[DEMO] ' : ''}Rejection signal: ${company}`,
+          message: isFixtureInbox
+            ? 'Development sample message. No application status, cooldown, or profile skills were changed. Feedback draft is illustrative only.'
+            : `A rejection signal was classified from the provided email.${namedSkill ? ` Skill mentioned: ${namedSkill}.` : ''} Review the original message before updating your application status.`,
           meta: {
             feedback_draft: feedbackDraft,
-            skill_added: namedSkill || null,
+            skill_added: !isFixtureInbox && namedSkill ? namedSkill : null,
             reapply_after: reapplyAfter,
             company,
+            source: isFixtureInbox ? 'development_fixture' : 'provided_email',
+            external_email_sent: false,
           },
         });
 
         rejectionsProcessed++;
       } else if (classification.type === 'offer') {
         const company = classification.extracted.company;
-        const salaryText = classification.extracted.salary || 'Competitive Package';
+        const salaryText = classification.extracted.salary ?? null;
+        const userApps = isFixtureInbox ? [] : await submissionDb.listApplications(userId);
+        const matchedApp = userApps.find((app) => app.form_data_json?.company?.toLowerCase() === company.toLowerCase()) || null;
 
-        // Match application by company
-        const userApps = await submissionDb.listApplications(userId);
-        const matchedApp = userApps.find((a) => {
-          const formData = a.form_data_json || {};
-          return (
-            formData.company?.toLowerCase() === company.toLowerCase() ||
-            (a as any).portal_type?.toLowerCase() === company.toLowerCase()
-          );
-        });
+        if (!isFixtureInbox) {
+          await postApplyDb.createOffer({
+            application_id: matchedApp?.id || null,
+            user_id: userId,
+            company,
+            salary_text: salaryText,
+            status: 'open',
+          });
+          offersCreated++;
+        }
 
-        // Insert offers row
-        await postApplyDb.createOffer({
-          application_id: matchedApp?.id || null,
-          user_id: userId,
-          company,
-          salary_text: salaryText,
-          status: 'open',
-        });
-
-        // Notification
         await submissionDb.createNotification({
           user_id: userId,
           channel: 'web',
-          title: `Offer from ${company}!`,
-          message: `Congratulations! Official offer received: ${salaryText}.`,
-          meta: { company, salary_text: salaryText },
+          title: `${isFixtureInbox ? '[DEMO] ' : ''}Offer signal: ${company}`,
+          message: isFixtureInbox
+            ? `Development sample message. No offer was verified or saved.${salaryText ? ` Sample salary text: ${salaryText}.` : ' Salary information was not provided.'}`
+            : `A possible offer signal was extracted. Verify the original email before treating it as an offer.${salaryText ? ` Extracted salary text: ${salaryText}.` : ' Salary information was not provided.'}`,
+          meta: {
+            company,
+            salary_text: salaryText,
+            source: isFixtureInbox ? 'development_fixture' : 'provided_email',
+            verified: false,
+            external_email_sent: false,
+          },
         });
-
-        offersCreated++;
       }
     }
 
@@ -633,6 +646,7 @@ export async function runSentinelEmailSync(
       interviews_created: interviewsCreated,
       rejections_processed: rejectionsProcessed,
       offers_created: offersCreated,
+      source: isFixtureInbox ? 'development_fixture' : 'provided_email',
     };
   } finally {
     if (!options.skipLock) {

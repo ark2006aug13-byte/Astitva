@@ -16,22 +16,22 @@ export const YesNoToggle: React.FC<YesNoToggleProps> = ({
   helperText,
 }) => {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] hover:border-slate-300 transition-all">
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-xl bg-[#FBF8F7] border border-[#EFDFDB] hover:border-slate-300 transition-all">
       <div>
-        <span className="text-sm font-semibold text-[#0F172A] block">{label}</span>
+        <span className="text-sm font-semibold text-[#342725] block">{label}</span>
         {helperText && (
-          <span className="text-[12px] text-[#94A3B8] block mt-0.5">{helperText}</span>
+          <span className="text-[12px] text-[#9B8782] block mt-0.5">{helperText}</span>
         )}
       </div>
 
-      <div className="inline-flex items-center p-1 rounded-xl bg-[#F1F5F9] border border-[#E2E8F0] shrink-0 self-start sm:self-center">
+      <div className="inline-flex items-center p-1 rounded-xl bg-[#F7EFEC] border border-[#EFDFDB] shrink-0 self-start sm:self-center">
         <button
           type="button"
           onClick={() => onChange(true)}
           className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
             value === true
               ? 'bg-cyan-600 text-white shadow-sm'
-              : 'text-[#475569] hover:text-[#0F172A]'
+              : 'text-[#6F5D59] hover:text-[#342725]'
           }`}
         >
           Yes
@@ -42,7 +42,7 @@ export const YesNoToggle: React.FC<YesNoToggleProps> = ({
           className={`px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
             value === false
               ? 'bg-slate-700 text-white shadow-sm'
-              : 'text-[#475569] hover:text-[#0F172A]'
+              : 'text-[#6F5D59] hover:text-[#342725]'
           }`}
         >
           No

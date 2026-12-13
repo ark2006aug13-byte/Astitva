@@ -50,7 +50,7 @@ const Input = memo(
           background: useMotionTemplate`
         radial-gradient(
           ${visible ? radius + 'px' : '0px'} circle at ${mouseX}px ${mouseY}px,
-          rgba(8, 145, 178, 0.4),
+          rgba(189, 93, 82, 0.24),
           transparent 80%
         )
       `,
@@ -62,7 +62,7 @@ const Input = memo(
       >
         <input suppressHydrationWarning type={type}
           className={cn(
-            `flex h-10 w-full rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-sm text-[#0F172A] placeholder:text-[#94A3B8] shadow-sm transition duration-200 group-hover/input:shadow-none file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:ring-2 focus-visible:ring-cyan-600/20 focus-visible:border-cyan-600 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50`,
+            `flex h-10 w-full rounded-xl border border-[#EFDFDB] bg-white px-3.5 py-2 text-sm text-[#342725] placeholder:text-[#9B8782] shadow-sm transition duration-200 group-hover/input:shadow-none file:border-0 file:bg-transparent file:text-sm file:font-medium focus-visible:ring-2 focus-visible:ring-cyan-600/20 focus-visible:border-cyan-600 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50`,
             className
           )}
           ref={ref}
@@ -149,7 +149,7 @@ const BoxReveal = memo(function BoxReveal({
           left: 0,
           right: 0,
           zIndex: 20,
-          background: boxColor ?? '#E2E8F0',
+          background: boxColor ?? '#EFDFDB',
           borderRadius: 4,
         }}
       />
@@ -193,7 +193,7 @@ const Ripple = memo(function Ripple({
               animationDelay: animationDelay,
               borderStyle: borderStyle,
               borderWidth: '1px',
-              borderColor: '#CBD5E1',
+              borderColor: '#D9C9C5',
               top: '50%',
               left: '50%',
               transform: 'translate(-50%, -50%)',
@@ -286,7 +286,7 @@ const TechOrbitDisplay = memo(function TechOrbitDisplay({
 }: TechnologyOrbitDisplayProps) {
   return (
     <section className='relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-lg'>
-      <span className='pointer-events-none whitespace-pre-wrap bg-gradient-to-b from-[#0F172A] to-[#94A3B8] bg-clip-text text-center text-6xl font-black leading-none text-transparent font-heading'>
+      <span className='pointer-events-none whitespace-pre-wrap bg-gradient-to-b from-[#342725] to-[#9B8782] bg-clip-text text-center text-6xl font-black leading-none text-transparent font-heading'>
         {text}
       </span>
 
@@ -386,14 +386,14 @@ const AnimatedForm = memo(function AnimatedForm({
   };
 
   return (
-    <section className='max-md:w-full flex flex-col gap-4 w-96 mx-auto glass-card p-8 bg-white border border-[#E2E8F0] shadow-sm rounded-2xl'>
+    <section className='max-md:w-full flex flex-col gap-4 w-96 mx-auto glass-card p-8 bg-white border border-[#EFDFDB] shadow-sm rounded-2xl'>
       <BoxReveal boxColor='var(--skeleton)' duration={0.3}>
-        <h2 className='font-black text-2xl text-[#0F172A] font-heading'>{header}</h2>
+        <h2 className='font-black text-2xl text-[#342725] font-heading'>{header}</h2>
       </BoxReveal>
 
       {subHeader && (
         <BoxReveal boxColor='var(--skeleton)' duration={0.3} className='pb-2'>
-          <p className='text-[#475569] text-xs sm:text-sm'>{subHeader}</p>
+          <p className='text-[#6F5D59] text-xs sm:text-sm'>{subHeader}</p>
         </BoxReveal>
       )}
 
@@ -406,10 +406,10 @@ const AnimatedForm = memo(function AnimatedForm({
             width='unset'
           >
             <button
-              className='g-button group/btn bg-white hover:bg-slate-50 w-full rounded-xl border border-[#E2E8F0] h-10 font-medium outline-hidden hover:cursor-pointer transition-all shadow-sm'
+              className='g-button group/btn bg-white hover:bg-slate-50 w-full rounded-xl border border-[#EFDFDB] h-10 font-medium outline-hidden hover:cursor-pointer transition-all shadow-sm'
               type='button'
             >
-              <span className='flex items-center justify-center w-full h-full gap-3 text-sm text-[#0F172A]'>
+              <span className='flex items-center justify-center w-full h-full gap-3 text-sm text-[#342725]'>
                 <Image
                   src='https://cdn.21st.dev/assets/mirror/89/8948eafec4a9c68b2b3a78a756b4474c05e53431f208149556fb669e3c429be2.png'
                   width={20}
@@ -424,9 +424,9 @@ const AnimatedForm = memo(function AnimatedForm({
 
           <BoxReveal boxColor='var(--skeleton)' duration={0.3} width='100%'>
             <section className='flex items-center gap-4 my-2'>
-              <hr className='flex-1 border-1 border-dashed border-[#E2E8F0]' />
-              <p className='text-[#94A3B8] text-xs uppercase tracking-wider font-semibold'>or</p>
-              <hr className='flex-1 border-1 border-dashed border-[#E2E8F0]' />
+              <hr className='flex-1 border-1 border-dashed border-[#EFDFDB]' />
+              <p className='text-[#9B8782] text-xs uppercase tracking-wider font-semibold'>or</p>
+              <hr className='flex-1 border-1 border-dashed border-[#EFDFDB]' />
             </section>
           </BoxReveal>
         </>
@@ -473,7 +473,7 @@ const AnimatedForm = memo(function AnimatedForm({
                     <button
                       type='button'
                       onClick={toggleVisibility}
-                      className='absolute inset-y-0 right-0 pr-3 flex items-center text-sm text-[#94A3B8] hover:text-[#0F172A] cursor-pointer'
+                      className='absolute inset-y-0 right-0 pr-3 flex items-center text-sm text-[#9B8782] hover:text-[#342725] cursor-pointer'
                     >
                       {visible ? (
                         <Eye className='h-4 w-4' />
@@ -586,7 +586,7 @@ const Label = memo(function Label({ className, ...props }: LabelProps) {
   return (
     <label
       className={cn(
-        'text-xs font-bold uppercase tracking-wider text-[#0F172A] leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70',
+        'text-xs font-bold uppercase tracking-wider text-[#342725] leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70',
         className
       )}
       {...props}

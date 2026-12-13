@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthUserId } from '@/lib/auth-user';
+import { getAuthUserId, isAuthenticationError } from '@/lib/auth-user';
 import { jobPoolDb, PoolJob } from '@/lib/job-pool-db';
 import { onboardingDb } from '@/lib/onboarding-db';
-import { evaluateJobMatch } from '@/lib/match-agent';
+import { getLatestParsedResume } from '@/lib/resume-intelligence';
+import { createMatchFingerprint, evaluateJobMatch, MATCH_SCORING_VERSION } from '@/lib/match-agent';
 import { computeJobCosineScore } from '@/lib/pinecone';
 import { submissionDb } from '@/lib/submission-db';
-import { generateFixturePoolBatch } from '@/lib/sources';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,64 +49,50 @@ export async function GET(
     }
 
     if (!job) {
-      // Create seed fallback if job not found
-      const fixture = generateFixturePoolBatch('Staff Systems Engineer', 1)[0];
-      const upsertRes = await jobPoolDb.upsertJob({
-        id,
-        title: fixture.title,
-        company: fixture.company,
-        location: fixture.location,
-        salary_min: fixture.salary_min,
-        salary_max: fixture.salary_max,
-        jd_text: fixture.jd_text,
-        url: fixture.url,
-        portal_type: fixture.portal_type,
-        posted_at: fixture.posted_at,
-      });
-      job = upsertRes.job;
+      return NextResponse.json({ error: 'Job listing not found.' }, { status: 404 });
     }
 
     // 2. Fetch or Enrich Company Profile
-    let companyProfile = await jobPoolDb.getCompanyProfile(job.company);
-    if (!companyProfile) {
-      companyProfile = await jobPoolDb.upsertCompanyProfile({
-        name: job.company,
-      });
-    }
+    const companyProfile = await jobPoolDb.getCompanyProfile(job.company);
 
-    // 3. User Match Data (24h cache or on-demand match)
+    // 3. User Match Data (source-grounded parsed resume + explicit profile roles).
     let matchData: any = null;
-    if (userId) {
+    const [profile, parsedResume, preferences] = await Promise.all([
+      onboardingDb.getProfile(userId),
+      getLatestParsedResume(userId),
+      onboardingDb.getPreferences(userId),
+    ]);
+    const resumeSkills = parsedResume?.skills || [];
+    if (resumeSkills.length > 0) {
+      const jobContext = {
+        id: job.id,
+        title: job.title,
+        company: job.company,
+        location: job.location,
+        jd_text: job.jd_text,
+      };
+      const candidateContext = {
+        userId,
+        targetRoles: Array.isArray(profile?.target_roles) ? profile.target_roles : [],
+        resumeSkills,
+        summary: parsedResume?.summary || '',
+        autoApplyThreshold: preferences?.auto_apply_threshold ?? 80,
+      };
+      const expectedFingerprint = createMatchFingerprint(jobContext, candidateContext);
       const cached = await jobPoolDb.getJobMatchCache(userId, job.id);
-      if (cached) {
-        matchData = cached;
-      } else {
-        const profile = (await onboardingDb.getProfile(userId)) || {
-          user_id: userId,
-          full_name: 'Aryan Raj',
-          target_roles: ['Staff Systems Engineer'],
-          resume_skills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Go', 'Docker'],
-          summary: 'Staff Systems Engineer with full-stack distributed systems experience',
+      if (
+        cached?.scoring_version === MATCH_SCORING_VERSION &&
+        cached.candidate_fingerprint === expectedFingerprint
+      ) {
+        matchData = {
+          score: cached.score,
+          band: cached.band,
+          matched_skills: cached.matched_skills,
+          missing_skills: cached.missing_skills,
+          reasons: cached.reasons,
         };
-
-        const evaluated = await evaluateJobMatch(
-          {
-            id: job.id,
-            title: job.title,
-            company: job.company,
-            location: job.location,
-            jd_text: job.jd_text,
-          },
-          {
-            userId,
-            fullName: profile.full_name || 'Aryan Raj',
-            targetRoles: profile.target_roles || ['Staff Systems Engineer'],
-            resumeSkills: profile.resume_skills || ['TypeScript', 'React', 'Node.js', 'PostgreSQL'],
-            summary: (profile as any).summary || 'Staff Systems Engineer',
-            autoApplyThreshold: 80,
-          }
-        );
-
+      } else {
+        const evaluated = await evaluateJobMatch(jobContext, candidateContext);
         matchData = {
           score: evaluated.score,
           band: evaluated.band,
@@ -125,6 +111,8 @@ export async function GET(
           matched_skills: evaluated.matched_skills,
           missing_skills: evaluated.missing_skills,
           reasons: evaluated.reasons,
+          scoring_version: MATCH_SCORING_VERSION,
+          candidate_fingerprint: expectedFingerprint,
           computed_at: new Date().toISOString(),
         });
       }
@@ -164,22 +152,28 @@ export async function GET(
         applicationStatus = {
           application_id: app.id,
           status: app.status,
-          confirmation_id: app.confirmation_id || null,
-          proof_url: app.proof_url || null,
+          demo_token: app.form_data_json?.demo_token
+            || (app.status === 'demo_completed' && app.confirmation_id?.startsWith('DEMO-') ? app.confirmation_id : null),
+          confirmation_id: app.status === 'submitted' || app.status === 'confirmed' ? app.confirmation_id || null : null,
+          proof_url: app.status === 'demo_completed' ? app.proof_url || null : null,
           created_at: app.created_at,
         };
       }
     }
 
-    // 7. Freshness badge
+    // 7. Posting dates remain unknown when absent or invalid.
     const now = Date.now();
-    const postedTime = new Date(job.posted_at).getTime();
-    const hoursOld = Math.max(0, Math.round((now - postedTime) / 3600000));
-    let freshnessBadge: 'fresh' | 'recent' | 'stale' = 'recent';
-    if (hoursOld <= 48) freshnessBadge = 'fresh';
-    else if (hoursOld > 21 * 24) freshnessBadge = 'stale';
+    const postedTime = Date.parse(job.posted_at || '');
+    const hasPostedTime = Number.isFinite(postedTime) && postedTime <= now;
+    const hoursOld = hasPostedTime ? Math.max(0, Math.round((now - postedTime) / 3600000)) : null;
+    let freshnessBadge: 'fresh' | 'recent' | 'stale' | 'unknown' = 'unknown';
+    if (hoursOld !== null && hoursOld <= 48) freshnessBadge = 'fresh';
+    else if (hoursOld !== null && hoursOld > 21 * 24) freshnessBadge = 'stale';
+    else if (hoursOld !== null) freshnessBadge = 'recent';
 
-    const postedAge = hoursOld < 24 ? `posted ${hoursOld}h ago` : `posted ${Math.round(hoursOld / 24)}d ago`;
+    const postedAge = hoursOld === null
+      ? 'Posting date unavailable'
+      : hoursOld < 24 ? `posted ${hoursOld}h ago` : `posted ${Math.round(hoursOld / 24)}d ago`;
 
     return NextResponse.json({
       job: {
@@ -195,6 +189,9 @@ export async function GET(
       application_status: applicationStatus,
     });
   } catch (error: any) {
+    if (isAuthenticationError(error)) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    }
     console.error('Job detail route error:', error);
     return NextResponse.json(
       { error: error?.message || 'Failed to fetch job detail' },

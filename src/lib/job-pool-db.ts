@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase-admin';
 
 export interface PoolJob {
   id: string;
@@ -29,10 +29,10 @@ export interface PoolJob {
 export interface CompanyProfile {
   id: string;
   name: string;
-  size: string;
-  industry: string;
+  size: string | null;
+  industry: string | null;
   tech_stack: string[];
-  website: string;
+  website: string | null;
   last_enriched_at: string;
 }
 
@@ -44,6 +44,8 @@ export interface JobMatchCache {
   matched_skills: string[];
   missing_skills: string[];
   reasons: string[];
+  scoring_version?: string;
+  candidate_fingerprint?: string;
   computed_at: string;
 }
 
@@ -70,10 +72,11 @@ export interface CustomScanRequest {
 }
 
 export interface MarketContextData {
-  medianSalary: number;
+  medianSalary: number | null;
   openJobsCount: number;
-  weeklyPostingsTrend: number[]; // exactly length 8
-  hotSkills: string[]; // top 5
+  weeklyPostingsTrend: number[];
+  hotSkills: string[];
+  includesFixtures: boolean;
 }
 
 // Global persistent stores
@@ -103,7 +106,7 @@ globalForJobPool.__customScanRequests__ = customScanStore;
 export function generateCanonicalKey(company: string, title: string, location?: string): string {
   const normComp = (company || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
   const normTitle = (title || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
-  const normLoc = (location || 'remote').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
+  const normLoc = (location || '').toLowerCase().replace(/[^a-z0-9]/g, '').trim();
   return `${normComp}_${normTitle}_${normLoc.slice(0, 12)}`;
 }
 
@@ -115,17 +118,18 @@ export function normalizeSalary(
   minVal?: number | null,
   maxVal?: number | null
 ): { normMin: number | null; normMax: number | null } {
-  if (minVal && maxVal) {
-    // If already in standard numbers
+  const hasMin = minVal !== undefined && minVal !== null && Number.isFinite(Number(minVal));
+  const hasMax = maxVal !== undefined && maxVal !== null && Number.isFinite(Number(maxVal));
+  if (hasMin && hasMax) {
     let nMin = Number(minVal);
     let nMax = Number(maxVal);
-    if (nMin < 100) nMin *= 100000; // e.g. 18 LPA
-    if (nMax < 100) nMax *= 100000;
+    if (nMin > 0 && nMin < 100) nMin *= 100000;
+    if (nMax > 0 && nMax < 100) nMax *= 100000;
     return { normMin: Math.round(nMin), normMax: Math.round(nMax) };
   }
 
   if (!rawText) {
-    return { normMin: minVal || null, normMax: maxVal || null };
+    return { normMin: hasMin ? Number(minVal) : null, normMax: hasMax ? Number(maxVal) : null };
   }
 
   const text = rawText.toLowerCase();
@@ -215,8 +219,8 @@ export const jobPoolDb = {
         ghost_flag: isGhost,
         is_remote: isRemote,
         category,
-        salary_norm_min: normSal.normMin || existing.salary_norm_min,
-        salary_norm_max: normSal.normMax || existing.salary_norm_max,
+        salary_norm_min: jobData.salary_norm_min ?? normSal.normMin ?? existing.salary_norm_min,
+        salary_norm_max: jobData.salary_norm_max ?? normSal.normMax ?? existing.salary_norm_max,
         ingestion_method: (jobData as any).ingestion_method || existing.ingestion_method || 'unknown',
       };
 
@@ -228,7 +232,7 @@ export const jobPoolDb = {
       if (globalScout) globalScout.set(existing.id, updatedJob);
 
       try {
-        await supabase.from('jobs').upsert({
+        await supabaseAdmin.from('jobs').upsert({
           id: existing.id,
           title: updatedJob.title,
           company: updatedJob.company,
@@ -238,8 +242,9 @@ export const jobPoolDb = {
           jd_text: updatedJob.jd_text,
           url: updatedJob.url,
           portal_type: updatedJob.portal_type,
-          posted_at: updatedJob.posted_at,
+          posted_at: updatedJob.posted_at || null,
           ghost_flag: updatedJob.ghost_flag,
+          ingestion_method: updatedJob.ingestion_method,
           canonical_key: canonicalKey,
           last_seen_at: now,
         });
@@ -258,18 +263,18 @@ export const jobPoolDb = {
       title: jobData.title,
       company: jobData.company,
       company_id: jobData.company_id,
-      location: jobData.location || 'Remote',
+      location: jobData.location ?? '',
       is_remote: isRemote,
       category,
-      salary_min: jobData.salary_min !== undefined ? jobData.salary_min : 2000000,
-      salary_max: jobData.salary_max !== undefined ? jobData.salary_max : 3800000,
-      salary_norm_min: normSal.normMin || 2000000,
-      salary_norm_max: normSal.normMax || 3800000,
-      jd_text: jobData.jd_text || `Senior role for ${jobData.title} at ${jobData.company}. Strong engineering skills required.`,
-      url: jobData.url || `https://careers.company.com/job/${id}`,
-      source_urls: jobData.source_urls || (jobData.url ? [jobData.url] : []),
-      portal_type: jobData.portal_type || 'custom',
-      posted_at: jobData.posted_at || now,
+      salary_min: jobData.salary_min ?? null,
+      salary_max: jobData.salary_max ?? null,
+      salary_norm_min: jobData.salary_norm_min ?? normSal.normMin,
+      salary_norm_max: jobData.salary_norm_max ?? normSal.normMax,
+      jd_text: jobData.jd_text ?? '',
+      url: jobData.url ?? '',
+      source_urls: jobData.source_urls ?? (jobData.url ? [jobData.url] : []),
+      portal_type: jobData.portal_type ?? 'unknown',
+      posted_at: jobData.posted_at ?? '',
       first_seen_at: now,
       last_seen_at: now,
       status: 'open',
@@ -286,7 +291,7 @@ export const jobPoolDb = {
     if (globalScout) globalScout.set(id, newJob);
 
     try {
-      await supabase.from('jobs').upsert({
+      await supabaseAdmin.from('jobs').upsert({
         id,
         title: newJob.title,
         company: newJob.company,
@@ -296,8 +301,9 @@ export const jobPoolDb = {
         jd_text: newJob.jd_text,
         url: newJob.url,
         portal_type: newJob.portal_type,
-        posted_at: newJob.posted_at,
+        posted_at: newJob.posted_at || null,
         ghost_flag: newJob.ghost_flag,
+        ingestion_method: newJob.ingestion_method,
         canonical_key: canonicalKey,
         first_seen_at: now,
         last_seen_at: now,
@@ -314,7 +320,7 @@ export const jobPoolDb = {
     if (mem) return mem;
 
     try {
-      const { data, error } = await supabase.from('jobs').select('*').eq('id', id).maybeSingle();
+      const { data, error } = await supabaseAdmin.from('jobs').select('*').eq('id', id).maybeSingle();
       if (!error && data) {
         jobStore.set(data.id, data as PoolJob);
         return data as PoolJob;
@@ -334,7 +340,7 @@ export const jobPoolDb = {
     }
 
     try {
-      const { data, error } = await supabase.from('jobs').select('*').eq('canonical_key', canonicalKey).maybeSingle();
+      const { data, error } = await supabaseAdmin.from('jobs').select('*').eq('canonical_key', canonicalKey).maybeSingle();
       if (!error && data) {
         jobStore.set(data.id, data as PoolJob);
         jobStore.set(canonicalKey, data as PoolJob);
@@ -394,17 +400,17 @@ export const jobPoolDb = {
     const profile: CompanyProfile = {
       id,
       name: record.name,
-      size: record.size || existing?.size || '1,000 - 5,000 employees',
-      industry: record.industry || existing?.industry || 'Enterprise Software & Cloud Platforms',
-      tech_stack: record.tech_stack || existing?.tech_stack || ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Kubernetes'],
-      website: record.website || existing?.website || `https://${norm.replace(/[^a-z0-9]/g, '')}.com`,
+      size: record.size ?? existing?.size ?? null,
+      industry: record.industry ?? existing?.industry ?? null,
+      tech_stack: record.tech_stack ?? existing?.tech_stack ?? [],
+      website: record.website ?? existing?.website ?? null,
       last_enriched_at: now,
     };
 
     companyStore.set(norm, profile);
 
     try {
-      await supabase.from('company_profiles').upsert(profile, { onConflict: 'name' });
+      await supabaseAdmin.from('company_profiles').upsert(profile, { onConflict: 'name' });
     } catch {
       // In-memory fallback
     }
@@ -418,7 +424,7 @@ export const jobPoolDb = {
     if (mem) return mem;
 
     try {
-      const { data, error } = await supabase.from('company_profiles').select('*').eq('name', companyName).maybeSingle();
+      const { data, error } = await supabaseAdmin.from('company_profiles').select('*').eq('name', companyName).maybeSingle();
       if (!error && data) {
         companyStore.set(norm, data as CompanyProfile);
         return data as CompanyProfile;
@@ -445,7 +451,7 @@ export const jobPoolDb = {
 
     if (missingNames.length > 0) {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await supabaseAdmin
           .from('company_profiles')
           .select('*')
           .in('name', missingNames);
@@ -482,7 +488,7 @@ export const jobPoolDb = {
 
     if (missingIds.length > 0) {
       try {
-        const { data, error } = await supabase
+        const { data, error } = await supabaseAdmin
           .from('job_matches_cache')
           .select('*')
           .eq('user_id', userId)
@@ -509,7 +515,7 @@ export const jobPoolDb = {
     if (mem) return mem;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('job_matches_cache')
         .select('*')
         .eq('user_id', userId)
@@ -531,7 +537,7 @@ export const jobPoolDb = {
     matchCacheStore.set(key, cacheItem);
 
     try {
-      await supabase.from('job_matches_cache').upsert(cacheItem, { onConflict: 'user_id, job_id' });
+      await supabaseAdmin.from('job_matches_cache').upsert(cacheItem, { onConflict: 'user_id, job_id' });
     } catch {
       // In-memory fallback
     }
@@ -557,7 +563,7 @@ export const jobPoolDb = {
     ingestionRunsStore.unshift(fullRun);
 
     try {
-      await supabase.from('ingestion_runs').insert(fullRun);
+      await supabaseAdmin.from('ingestion_runs').insert(fullRun);
     } catch {
       // In-memory fallback
     }
@@ -575,7 +581,7 @@ export const jobPoolDb = {
     }
 
     try {
-      await supabase.from('ingestion_runs').update(updates).eq('id', id);
+      await supabaseAdmin.from('ingestion_runs').update(updates).eq('id', id);
     } catch {
       // In-memory fallback
     }
@@ -590,7 +596,7 @@ export const jobPoolDb = {
   async getLastIngestionRun(): Promise<IngestionRun | null> {
     if (ingestionRunsStore.length > 0) return ingestionRunsStore[0];
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('ingestion_runs')
         .select('*')
         .order('started_at', { ascending: false })
@@ -625,7 +631,7 @@ export const jobPoolDb = {
     customScanStore.push(record);
 
     try {
-      await supabase.from('custom_scan_requests').insert(record);
+      await supabaseAdmin.from('custom_scan_requests').insert(record);
     } catch {
       // In-memory fallback
     }
@@ -642,7 +648,7 @@ export const jobPoolDb = {
     if (item) item.status = 'done';
 
     try {
-      await supabase.from('custom_scan_requests').update({ status: 'done' }).eq('id', id);
+      await supabaseAdmin.from('custom_scan_requests').update({ status: 'done' }).eq('id', id);
     } catch {
       // In-memory fallback
     }
@@ -650,61 +656,62 @@ export const jobPoolDb = {
 
   // ===================== MARKET CONTEXT AGGREGATOR =====================
   async getMarketContext(category: string, location?: string): Promise<MarketContextData> {
-    const openJobs = await this.listOpenJobs();
-    const matchingJobs = openJobs.filter((j) => {
-      if (category && category !== 'general' && j.category !== category) return false;
-      if (location && location.toLowerCase() !== 'remote' && !j.location.toLowerCase().includes(location.toLowerCase())) {
-        return false;
-      }
+    const storedJobs = await this.listOpenJobs();
+    const openJobs = process.env.NODE_ENV === 'production'
+      ? storedJobs.filter((job) => job.ingestion_method !== 'fixture')
+      : storedJobs;
+    const dataset = openJobs.filter((job) => {
+      if (category && category !== 'general' && job.category !== category) return false;
+      if (location && location.toLowerCase() !== 'remote' && !job.location.toLowerCase().includes(location.toLowerCase())) return false;
       return true;
     });
 
-    const dataset = matchingJobs.length >= 10 ? matchingJobs : openJobs;
     const salaries = dataset
-      .map((j) => j.salary_norm_max || j.salary_max || j.salary_norm_min || j.salary_min)
-      .filter((s): s is number => Boolean(s && s > 0))
+      .map((job) => job.salary_norm_max ?? job.salary_max ?? job.salary_norm_min ?? job.salary_min)
+      .filter((salary): salary is number => typeof salary === 'number' && Number.isFinite(salary) && salary > 0)
       .sort((a, b) => a - b);
-
-    // Compute Median
-    let medianSalary = 3200000;
+    let medianSalary: number | null = null;
     if (salaries.length > 0) {
-      const mid = Math.floor(salaries.length / 2);
-      medianSalary = salaries.length % 2 === 0 ? (salaries[mid - 1] + salaries[mid]) / 2 : salaries[mid];
+      const middle = Math.floor(salaries.length / 2);
+      medianSalary = Math.round(salaries.length % 2 === 0
+        ? (salaries[middle - 1] + salaries[middle]) / 2
+        : salaries[middle]);
     }
 
-    // Weekly postings trend (8 weeks)
-    const weeklyTrend: number[] = [12, 16, 22, 19, 28, 34, 42, Math.max(38, dataset.length)];
+    // Count only listings with an actual parseable posted_at value.
+    const now = Date.now();
+    const weekMs = 7 * 24 * 60 * 60 * 1000;
+    const weeklyTrend = new Array<number>(8).fill(0);
+    for (const job of dataset) {
+      const postedAt = Date.parse(job.posted_at);
+      if (!Number.isFinite(postedAt) || postedAt > now) continue;
+      const ageWeeks = Math.floor((now - postedAt) / weekMs);
+      if (ageWeeks >= 0 && ageWeeks < weeklyTrend.length) weeklyTrend[weeklyTrend.length - 1 - ageWeeks]++;
+    }
 
-    // Top 5 Co-occurring Hot Skills
     const skillCounts = new Map<string, number>();
-    const SKILL_VOCABULARY = [
+    const skillVocabulary = [
       'TypeScript', 'React', 'Node.js', 'Go', 'Python', 'PostgreSQL',
-      'Kubernetes', 'Docker', 'AWS', 'Kafka', 'Redis', 'GraphQL', 'Next.js'
+      'Kubernetes', 'Docker', 'AWS', 'Kafka', 'Redis', 'GraphQL', 'Next.js',
     ];
-
     for (const job of dataset) {
       const jd = (job.jd_text || '').toLowerCase();
-      for (const sk of SKILL_VOCABULARY) {
-        if (jd.includes(sk.toLowerCase())) {
-          skillCounts.set(sk, (skillCounts.get(sk) || 0) + 1);
-        }
+      for (const skill of skillVocabulary) {
+        if (jd.includes(skill.toLowerCase())) skillCounts.set(skill, (skillCounts.get(skill) || 0) + 1);
       }
     }
-
     const hotSkills = Array.from(skillCounts.entries())
+      .filter(([, count]) => count > 0)
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
-      .map((entry) => entry[0]);
-
-    if (hotSkills.length < 5) {
-      hotSkills.push('TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Docker');
-    }
+      .map(([skill]) => skill);
 
     return {
-      medianSalary: Math.round(medianSalary),
+      medianSalary,
       openJobsCount: dataset.length,
       weeklyPostingsTrend: weeklyTrend,
-      hotSkills: hotSkills.slice(0, 5),
+      hotSkills,
+      includesFixtures: dataset.some((job) => job.ingestion_method === 'fixture'),
     };
   },
 

@@ -4,36 +4,40 @@
 
 @layer base {
   :root {
-    --bg: #F7F8FB;
-    --surface: #FFFFFF;
-    --surface-2: #F1F5F9;
-    --border: #E2E8F0;
-    --text-1: #0F172A;
-    --text-2: #475569;
-    --text-3: #94A3B8;
+    --font-inter: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-space-grotesk: "Space Grotesk", Inter, ui-sans-serif, system-ui, sans-serif;
 
-    --primary: #0891B2;
-    --primary-soft: #ECFEFF;
+    /* A warmer paper-and-rose palette keeps the workspace calm and personal. */
+    --bg: #FCF8F6;
+    --surface: #FFFEFD;
+    --surface-2: #F7EFEC;
+    --border: #EFDFDB;
+    --text-1: #342725;
+    --text-2: #6F5D59;
+    --text-3: #9B8782;
 
-    --secondary: #C026D3;
-    --secondary-soft: #FDF4FF;
+    --primary: #BD5D52;
+    --primary-soft: #FDEDE9;
+    --secondary: #9F5964;
+    --secondary-soft: #F9EDEF;
 
-    --success: #059669;
-    --success-soft: #ECFDF5;
-
-    --warning: #D97706;
-    --warning-soft: #FFFBEB;
-
-    --danger: #E11D48;
-    --danger-soft: #FFF1F2;
+    --success: #34836D;
+    --success-soft: #EAF5F0;
+    --warning: #A66C2C;
+    --warning-soft: #FBF2E5;
+    --danger: #B64E55;
+    --danger-soft: #FCEDEF;
 
     --background: var(--bg);
     --foreground: var(--text-1);
     --skeleton: var(--surface-2);
     --btn-border: var(--border);
     --input: var(--surface);
+    --radius: 0.9rem;
+  }
 
-    --radius: 1rem;
+  html {
+    background: var(--bg);
   }
 
   body {
@@ -42,30 +46,49 @@
     font-family: var(--font-inter), sans-serif;
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-space-grotesk), sans-serif;
     color: var(--text-1);
   }
+
+  ::selection {
+    color: #6D332F;
+    background: #F5D9D2;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  :focus-visible {
+    outline-color: var(--primary);
+    outline-offset: 2px;
+  }
 }
 
 @layer components {
-  /* Light White Card: bg-white + border border-[color:var(--border)] + rounded-2xl + shadow-sm */
   .glass-card {
     background-color: var(--surface);
     border: 1px solid var(--border);
     border-radius: 1rem;
-    box-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.06);
+    box-shadow: 0 2px 8px rgba(75, 43, 39, 0.035);
   }
 
   .glass-card-hover {
-    transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
   }
+
   .glass-card-hover:hover {
     background-color: var(--surface);
-    border-color: #CBD5E1;
-    box-shadow: 0 4px 6px -1px rgba(15, 23, 42, 0.08), 0 2px 4px -2px rgba(15, 23, 42, 0.06);
+    border-color: #E2C6BF;
+    box-shadow: 0 12px 28px -18px rgba(112, 54, 47, 0.24);
+    transform: translateY(-1px);
   }
 
   .glass-input {
@@ -73,16 +96,18 @@
     border: 1px solid var(--border);
     border-radius: 0.75rem;
     color: var(--text-1);
-    transition: all 0.2s ease;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
   }
+
   .glass-input::placeholder {
     color: var(--text-3);
   }
+
   .glass-input:focus {
     outline: none;
     background-color: var(--surface);
     border-color: var(--primary);
-    box-shadow: 0 0 0 3px rgba(8, 145, 178, 0.15);
+    box-shadow: 0 0 0 3px rgba(189, 93, 82, 0.14);
   }
 
   .g-button {
@@ -91,17 +116,31 @@
   }
 }
 
-/* Custom scrollbars */
+/* Warm, low-contrast scrollbars that stay unobtrusive in long workspaces. */
 ::-webkit-scrollbar {
-  width: 6px;
+  width: 7px;
 }
+
 ::-webkit-scrollbar-track {
-  background: var(--surface-2);
+  background: var(--bg);
 }
+
 ::-webkit-scrollbar-thumb {
-  background: #CBD5E1;
-  border-radius: 4px;
+  background: #D9C9C5;
+  border-radius: 999px;
 }
+
 ::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8;
+  background: #BFA9A3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserId } from '@/lib/auth-user';
 import { submissionDb } from '@/lib/submission-db';
-import { supabase } from '@/lib/supabase';
+import { jobPoolDb } from '@/lib/job-pool-db';
+import { supabaseAdmin } from '@/lib/supabase-admin';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,56 +17,46 @@ export async function GET(req: NextRequest) {
 
     const enriched = await Promise.all(
       requests.map(async (req) => {
-        const app = await submissionDb.getApplicationById(req.application_id);
-        let job = {
-          title: 'Software Engineer',
-          company: 'TechCorp',
-          location: 'Remote',
-          score: 82,
-          band: 'auto',
-        };
-
+        const app = await submissionDb.getApplicationById(req.application_id, userId);
+        let job = null;
         if (app) {
+          const jobRecord = await jobPoolDb.getJobById(app.job_id);
+          let matchScore: number | null = null;
+          let matchBand: string | null = null;
           try {
-            const { data: jobRow } = await supabase
-              .from('jobs')
-              .select('title, company, location')
-              .eq('id', app.job_id)
-              .maybeSingle();
-
-            const { data: matchRow } = await supabase
+            const { data: matchRow, error } = await supabaseAdmin
               .from('job_matches')
               .select('score, band')
               .eq('job_id', app.job_id)
               .eq('user_id', userId)
               .maybeSingle();
-
-            if (jobRow) {
-              job = {
-                title: jobRow.title,
-                company: jobRow.company,
-                location: jobRow.location || 'Remote',
-                score: matchRow?.score || 82,
-                band: matchRow?.band || 'auto',
-              };
+            if (!error && typeof matchRow?.score === 'number') {
+              matchScore = matchRow.score;
+              matchBand = typeof matchRow.band === 'string' ? matchRow.band : null;
             }
           } catch {
+            // Try the server-side per-user cache below.
+          }
+          if (matchScore === null) {
             const globalForScout = globalThis as any;
-            if (globalForScout.__scoutJobs__?.has(app.job_id)) {
-              const j = globalForScout.__scoutJobs__.get(app.job_id);
-              const m = globalForScout.__scoutMatches__?.get(`${app.job_id}_${userId}`);
-              job = {
-                title: j.title,
-                company: j.company,
-                location: j.location,
-                score: m?.score || 82,
-                band: m?.band || 'auto',
-              };
+            const memoryMatch = globalForScout.__scoutMatches__?.get(`${app.job_id}_${userId}`);
+            if (typeof memoryMatch?.score === 'number') {
+              matchScore = memoryMatch.score;
+              matchBand = typeof memoryMatch.band === 'string' ? memoryMatch.band : null;
             }
+          }
+          if (jobRecord) {
+            job = {
+              title: jobRecord.title,
+              company: jobRecord.company,
+              location: jobRecord.location || null,
+              score: matchScore,
+              band: matchBand,
+            };
           }
         }
 
-        const version = app?.version_id ? await submissionDb.getResumeVersion(app.version_id) : null;
+        const version = app?.version_id ? await submissionDb.getResumeVersion(app.version_id, userId) : null;
 
         return {
           ...req,

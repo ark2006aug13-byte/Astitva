@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthUserId } from '@/lib/auth-user';
+import { getAuthUserId, isAuthenticationError } from '@/lib/auth-user';
 import { jobPoolDb, PoolJob, CompanyProfile } from '@/lib/job-pool-db';
 import { setMatchingContext } from '@/lib/tinyfish';
 import { onboardingDb } from '@/lib/onboarding-db';
-import { evaluateJobMatch } from '@/lib/match-agent';
+import { getLatestParsedResume } from '@/lib/resume-intelligence';
+import { createMatchFingerprint, evaluateJobMatch, MATCH_SCORING_VERSION } from '@/lib/match-agent';
 import { computeJobCosineScore } from '@/lib/pinecone';
 import { submissionDb } from '@/lib/submission-db';
 import { JoinedJobMatch } from '@/lib/scout-agent';
@@ -14,7 +15,7 @@ export const dynamic = 'force-dynamic';
 export interface EnrichedJobMatch extends JoinedJobMatch {
   company_profile?: CompanyProfile | null;
   posted_age?: string;
-  freshness_badge?: 'fresh' | 'recent' | 'stale';
+  freshness_badge?: 'fresh' | 'recent' | 'stale' | 'unknown';
   is_remote?: boolean;
   category?: string;
   salary_norm_min?: number | null;
@@ -29,8 +30,8 @@ const globalForVectorCache = globalThis as unknown as {
 const userEmbeddingCache = globalForVectorCache.__userEmbeddingCache__ ?? new Map();
 globalForVectorCache.__userEmbeddingCache__ = userEmbeddingCache;
 
-// Curated high-relevance demo jobs for instant match pop-in
-const CURATED_DEMO_JOBS = [
+// Curated sample listings for local development
+const CURATED_SAMPLE_JOBS = [
   {
     canonical_key: 'stripe-staff-systems-engineer-bengaluru',
     title: 'Staff Systems Engineer',
@@ -42,17 +43,8 @@ const CURATED_DEMO_JOBS = [
     category: 'backend',
     portal_type: 'greenhouse',
     url: 'https://boards.greenhouse.io/stripe/jobs/591024',
-    ingestion_method: 'tinyfish' as const,
+    ingestion_method: 'fixture' as const,
     days_old: 1,
-    score: 94,
-    band: 'auto' as const,
-    matched_skills: ['System Design', 'Go', 'TypeScript', 'Docker', 'AWS'],
-    missing_skills: ['Distributed Consensus'],
-    reasons: [
-      'Exceptional alignment on high-throughput microservices and Go/TypeScript architecture.',
-      'Strong fit for Stripe infrastructure scale with verified System Design and Docker competencies.',
-      'Meets all criteria for auto-apply threshold under copilot governance.'
-    ],
     jd_text: `About Stripe:
 Stripe is a financial infrastructure platform for the internet. Millions of companies—from the world's largest enterprises to the most ambitious startups—use Stripe to accept payments, grow their revenue, and accelerate new business opportunities.
 
@@ -81,15 +73,6 @@ Compensation:
     url: 'https://jobs.lever.co/razorpay/784192',
     ingestion_method: 'fixture' as const,
     days_old: 2,
-    score: 91,
-    band: 'auto' as const,
-    matched_skills: ['Go', 'PostgreSQL', 'System Design', 'Docker', 'AWS'],
-    missing_skills: ['Kafka Streams'],
-    reasons: [
-      'Direct overlap in financial transaction processing and high-reliability PostgreSQL.',
-      'Senior leadership and distributed systems experience align with core settlement roadmap.',
-      'Auto-eligible score exceeding candidate preference threshold.'
-    ],
     jd_text: `About Razorpay:
 Razorpay is India's leading full-stack financial services company, powering online payments for hundreds of thousands of businesses across the subcontinent.
 
@@ -116,17 +99,8 @@ Compensation:
     category: 'fullstack',
     portal_type: 'greenhouse',
     url: 'https://boards.greenhouse.io/vercel/jobs/619024',
-    ingestion_method: 'tinyfish' as const,
+    ingestion_method: 'fixture' as const,
     days_old: 1,
-    score: 88,
-    band: 'auto' as const,
-    matched_skills: ['TypeScript', 'React', 'Node.js', 'System Design'],
-    missing_skills: ['Rust FFI'],
-    reasons: [
-      'World-class frontend and edge runtime architecture match.',
-      'Mastery of TypeScript and React server component paradigms.',
-      'High-confidence match exceeding auto-apply threshold.'
-    ],
     jd_text: `About Vercel:
 Vercel is the platform for frontend developers, providing the speed and reliability innovators need to create at the moment of inspiration. We are the creators of Next.js.
 
@@ -155,15 +129,6 @@ Compensation:
     url: 'https://careers.swiggy.com/openings/92841',
     ingestion_method: 'fixture' as const,
     days_old: 2,
-    score: 85,
-    band: 'auto' as const,
-    matched_skills: ['System Design', 'Go', 'AWS', 'Docker'],
-    missing_skills: ['Event-Driven Streaming'],
-    reasons: [
-      'Strong match for real-time dispatch and distributed tracking systems.',
-      'Extensive expertise with Docker and cloud scalability.',
-      'Recommended opportunity for senior technical leadership.'
-    ],
     jd_text: `About Swiggy:
 Swiggy is India's pioneering on-demand convenience platform, connecting millions of consumers with restaurants, grocery stores, and essential services in minutes.
 
@@ -189,17 +154,8 @@ Compensation:
     category: 'backend',
     portal_type: 'lever',
     url: 'https://jobs.lever.co/zepto/419821',
-    ingestion_method: 'tinyfish' as const,
+    ingestion_method: 'fixture' as const,
     days_old: 2,
-    score: 82,
-    band: 'auto' as const,
-    matched_skills: ['Go', 'PostgreSQL', 'Docker', 'System Design'],
-    missing_skills: ['Geo-Hashing'],
-    reasons: [
-      'Direct synergy in low-latency backend execution and microservices.',
-      'Proven proficiency in PostgreSQL and microservices partitioning.',
-      'Auto-eligible role with high impact on instant commerce.'
-    ],
     jd_text: `About Zepto:
 Zepto is India's fastest-growing quick-commerce company delivering groceries and daily essentials in 10 minutes flat through dark store networks.
 
@@ -227,15 +183,6 @@ Compensation:
     url: 'https://jobs.ashbyhq.com/linear/837192',
     ingestion_method: 'fixture' as const,
     days_old: 3,
-    score: 78,
-    band: 'gap' as const,
-    matched_skills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL'],
-    missing_skills: ['Electron Native Bridges'],
-    reasons: [
-      'Strong match for high-polish responsive UI and state synchronization.',
-      'Good candidate for gap role with rapid onboarding.',
-      'Tailored resume strategy recommended to highlight frontend speed optimization.'
-    ],
     jd_text: `About Linear:
 Linear is the issue tracking tool built for high-performance software teams. We build software that feels fast, intuitive, and meticulously crafted.
 
@@ -261,17 +208,8 @@ Compensation:
     category: 'backend',
     portal_type: 'lever',
     url: 'https://jobs.lever.co/supabase/301924',
-    ingestion_method: 'tinyfish' as const,
+    ingestion_method: 'fixture' as const,
     days_old: 4,
-    score: 74,
-    band: 'gap' as const,
-    matched_skills: ['PostgreSQL', 'Go', 'Docker'],
-    missing_skills: ['Elixir OTP'],
-    reasons: [
-      'Solid foundation in database internals and cloud containerization.',
-      'Gap in Elixir easily bridged within first sprint.',
-      'High growth opportunity in open-source developer tooling.'
-    ],
     jd_text: `About Supabase:
 Supabase is an open source Firebase alternative, providing developers with dedicated PostgreSQL databases, real-time subscriptions, and auto-generated APIs.
 
@@ -299,15 +237,6 @@ Compensation:
     url: 'https://boards.greenhouse.io/figma/jobs/748192',
     ingestion_method: 'fixture' as const,
     days_old: 3,
-    score: 71,
-    band: 'gap' as const,
-    matched_skills: ['TypeScript', 'React', 'System Design'],
-    missing_skills: ['WebAssembly / C++'],
-    reasons: [
-      'Matches complex state machine and UI rendering requirements.',
-      'Stretch/Gap in low-level WASM canvas shaders.',
-      'Candidate background demonstrates strong foundational engineering to succeed.'
-    ],
     jd_text: `About Figma:
 Figma is the collaborative interface design platform where modern product teams build better products together.
 
@@ -326,17 +255,16 @@ Compensation:
 
 const globalForCurated = globalThis as unknown as {
   __curatedJobsInitialized__?: boolean;
-  __curatedUserMatchSeeded__?: Set<string>;
 };
-const curatedUserMatchSeeded = globalForCurated.__curatedUserMatchSeeded__ ?? new Set<string>();
-globalForCurated.__curatedUserMatchSeeded__ = curatedUserMatchSeeded;
 
-async function ensureCuratedPoolJobs(userId: string): Promise<void> {
+async function ensureCuratedPoolJobs(): Promise<void> {
+  // Fictional/sample listings are development-only and are never seeded into production.
+  if (process.env.NODE_ENV === 'production') return;
   const now = Date.now();
 
-  // 1. One-time pool job and company profile seeding (runs once globally)
+  // One-time sample-listing seeding for local development only.
   if (!globalForCurated.__curatedJobsInitialized__) {
-    for (const item of CURATED_DEMO_JOBS) {
+    for (const item of CURATED_SAMPLE_JOBS) {
       const postedAt = new Date(now - item.days_old * 86400000).toISOString();
       await jobPoolDb.upsertJob({
         canonical_key: item.canonical_key,
@@ -354,37 +282,10 @@ async function ensureCuratedPoolJobs(userId: string): Promise<void> {
         ingestion_method: item.ingestion_method,
       });
 
-      await jobPoolDb.upsertCompanyProfile({
-        name: item.company,
-        size: item.company === 'Stripe' ? '5,000 - 10,000 employees' : item.company === 'Vercel' ? '500 - 1,000 employees' : '1,000 - 5,000 employees',
-        industry: item.company === 'Stripe' || item.company === 'Razorpay' ? 'FinTech & Payments Infrastructure' : item.company === 'Vercel' || item.company === 'Supabase' ? 'Cloud & Developer Experience' : 'Consumer Internet & Logistics',
-        tech_stack: item.matched_skills.concat(item.missing_skills),
-        website: `https://${item.company.toLowerCase()}.com`,
-      });
     }
     globalForCurated.__curatedJobsInitialized__ = true;
   }
 
-  // 2. Fast non-blocking in-memory match caching for this user (sub-millisecond)
-  if (!curatedUserMatchSeeded.has(userId)) {
-    curatedUserMatchSeeded.add(userId);
-    const pool = await jobPoolDb.listOpenJobs();
-    for (const item of CURATED_DEMO_JOBS) {
-      const matchJob = pool.find((j) => j.canonical_key === item.canonical_key);
-      if (matchJob) {
-        jobPoolDb.saveJobMatchCache({
-          user_id: userId,
-          job_id: matchJob.id,
-          score: item.score,
-          band: item.band,
-          matched_skills: item.matched_skills,
-          missing_skills: item.missing_skills,
-          reasons: item.reasons,
-          computed_at: new Date().toISOString(),
-        }).catch(() => {});
-      }
-    }
-  }
 }
 
 /**
@@ -414,49 +315,66 @@ export async function GET(req: NextRequest) {
     const includeBlocked = searchParams.get('include_blocked') === 'true';
     const includeApplied = searchParams.get('include_applied') === 'true';
 
-    // 1. Ensure curated high-relevance demo jobs exist in the centralized pool
-    await ensureCuratedPoolJobs(userId);
+    // 1. Ensure curated sample listings exist in the centralized pool
+    await ensureCuratedPoolJobs();
 
     // 2. Fetch User Context, Preferences, Pool Jobs, & User Applications concurrently
-    const [rawProfile, rawPreferences, rawOpenJobs, userApps] = await Promise.all([
+    const [rawProfile, rawPreferences, rawOpenJobs, userApps, parsedResume] = await Promise.all([
       onboardingDb.getProfile(userId),
       onboardingDb.getPreferences(userId),
       jobPoolDb.listOpenJobs(),
       submissionDb.listApplications(userId),
+      getLatestParsedResume(userId),
     ]);
 
     const profile = rawProfile || {
       user_id: userId,
-      full_name: 'Aryan Raj',
-      target_roles: ['Staff Systems Engineer', 'Full Stack Engineer'],
-      target_locations: ['Bengaluru', 'Remote'],
-      resume_skills: ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Go', 'Docker'],
-      remote_policy: 'Any',
+      full_name: '',
+      target_roles: [],
+      target_locations: [],
+      resume_skills: [],
+      remote_policy: null,
     };
 
     const preferences = rawPreferences || {
       user_id: userId,
       auto_apply_threshold: 80,
       min_salary: null,
-      blocked_companies: ['Revature', 'OutsourceCorp'],
+      blocked_companies: [],
       mode: 'copilot',
     };
 
-    const targetRoles = profile.target_roles || ['Staff Systems Engineer'];
-    const resumeSkills = profile.resume_skills || ['TypeScript', 'React', 'Node.js', 'PostgreSQL'];
+    const targetRoles = Array.isArray(profile.target_roles) ? profile.target_roles.filter(Boolean) : [];
+    const resumeSkills = parsedResume?.skills || [];
     const blockedCompanies = (preferences.blocked_companies || []).map((c: string) => c.toLowerCase().trim());
     const minSalary = preferences.min_salary ? Number(preferences.min_salary) : null;
-    const userSummary = `Candidate: ${profile.full_name || 'Candidate'}. Target Roles: ${targetRoles.join(', ')}. Skills: ${resumeSkills.join(', ')}.`;
+    const userSummary = [
+      parsedResume?.summary || '',
+      targetRoles.length ? `Target roles: ${targetRoles.join(', ')}` : '',
+      resumeSkills.length ? `Resume skills: ${resumeSkills.join(', ')}` : '',
+    ].filter(Boolean).join('\n');
+
+    if (resumeSkills.length === 0) {
+      return NextResponse.json({
+        jobs: [],
+        total: 0,
+        pool_open_count: rawOpenJobs.length,
+        profile_required: true,
+        message: 'Upload a resume with extractable skills before requesting personalized job matches.',
+      });
+    }
 
     // 3. Fetch Open Jobs from Centralized Pool and place curated jobs at head
-    let openJobs = rawOpenJobs || [];
-    const curatedCanonicalKeys = new Set(CURATED_DEMO_JOBS.map((j) => j.canonical_key));
+    let openJobs = (rawOpenJobs || []).filter(
+      (job) => process.env.NODE_ENV !== 'production' || job.ingestion_method !== 'fixture'
+    );
+    const curatedCanonicalKeys = new Set(CURATED_SAMPLE_JOBS.map((j) => j.canonical_key));
     const curatedList = openJobs.filter((j) => curatedCanonicalKeys.has(j.canonical_key));
     const regularList = openJobs.filter((j) => !curatedCanonicalKeys.has(j.canonical_key));
     openJobs = [...curatedList, ...regularList];
 
     // If pool is sparse, populate initial pool batches
-    if (openJobs.length < 15) {
+    if (openJobs.length < 15 && process.env.NODE_ENV !== 'production') {
       const fixtureBatches = [
         ...generateFixturePoolBatch('frontend engineer remote', 8),
         ...generateFixturePoolBatch('backend systems engineer', 8),
@@ -547,7 +465,7 @@ export async function GET(req: NextRequest) {
 
     // 6. Stage 3: LLM Re-score for Top 20 without Fresh Cache (<24h)
     // Prioritize curated/top candidate jobs at the head of Stage 3
-    const curatedKeys = new Set(CURATED_DEMO_JOBS.map((j) => j.canonical_key));
+    const curatedKeys = new Set(CURATED_SAMPLE_JOBS.map((j) => j.canonical_key));
     const prioritizedStage2 = [
       ...filteredStage2.filter((i) => curatedKeys.has(i.job.canonical_key)),
       ...filteredStage2.filter((i) => !curatedKeys.has(i.job.canonical_key)),
@@ -559,11 +477,10 @@ export async function GET(req: NextRequest) {
 
     const candidateContext = {
       userId,
-      fullName: profile.full_name || 'Candidate',
       targetRoles,
       resumeSkills,
       summary: userSummary,
-      autoApplyThreshold: preferences.auto_apply_threshold || 80,
+      autoApplyThreshold: preferences.auto_apply_threshold ?? 80,
     };
 
     const topToEvaluate = prioritizedStage2.slice(0, Math.max(limit, 20));
@@ -576,7 +493,18 @@ export async function GET(req: NextRequest) {
     await Promise.all(
       topToEvaluate.map(async ({ job, vectorScore }) => {
         const cached = cachedBatchMap.get(job.id);
-        const isFreshCache = cached && now - new Date(cached.computed_at).getTime() < TWENTY_FOUR_HOURS_MS;
+        const jobContext = {
+          id: job.id,
+          title: job.title,
+          company: job.company,
+          location: job.location,
+          jd_text: job.jd_text,
+        };
+        const expectedFingerprint = createMatchFingerprint(jobContext, candidateContext);
+        const isFreshCache = cached
+          && cached.scoring_version === MATCH_SCORING_VERSION
+          && cached.candidate_fingerprint === expectedFingerprint
+          && now - new Date(cached.computed_at).getTime() < TWENTY_FOUR_HOURS_MS;
 
         if (isFreshCache && cached) {
           finalEvaluated.push({
@@ -589,17 +517,7 @@ export async function GET(req: NextRequest) {
             explainability: `${cached.score}% match - ${(cached.matched_skills || []).slice(0, 2).join('/')}`,
           });
         } else {
-          const match = await evaluateJobMatch(
-            {
-              id: job.id,
-              title: job.title,
-              company: job.company,
-              location: job.location,
-              jd_text: job.jd_text,
-            },
-            candidateContext,
-            { fast: true }
-          );
+          const match = await evaluateJobMatch(jobContext, candidateContext, { fast: true });
 
           jobPoolDb.saveJobMatchCache({
             user_id: userId,
@@ -609,6 +527,8 @@ export async function GET(req: NextRequest) {
             matched_skills: match.matched_skills,
             missing_skills: match.missing_skills,
             reasons: match.reasons,
+            scoring_version: MATCH_SCORING_VERSION,
+            candidate_fingerprint: expectedFingerprint,
             computed_at: new Date().toISOString(),
           }).catch(() => {});
 
@@ -625,22 +545,23 @@ export async function GET(req: NextRequest) {
       })
     );
 
-    // 7. Early-bird Sort Option (score boosted by 1.15x for jobs posted <48h)
+    // Freshness affects ordering only; it never inflates the candidate match score.
     let processedResults = finalEvaluated.map((item) => {
-      const postedTime = new Date(item.job.posted_at).getTime();
-      const hoursOld = Math.max(0, Math.round((now - postedTime) / 3600000));
-      const isUnder48h = hoursOld <= 48;
-      const effectiveScore = freshBoost && isUnder48h ? Math.min(100, Math.round(item.score * 1.15)) : item.score;
+      const postedTime = Date.parse(item.job.posted_at || '');
+      const hasPostedTime = Number.isFinite(postedTime) && postedTime <= now;
+      const hoursOld = hasPostedTime ? Math.max(0, Math.round((now - postedTime) / 3600000)) : null;
+      let freshness: 'fresh' | 'recent' | 'stale' | 'unknown' = 'unknown';
+      if (hoursOld !== null && hoursOld <= 48) freshness = 'fresh';
+      else if (hoursOld !== null && hoursOld > 21 * 24) freshness = 'stale';
+      else if (hoursOld !== null) freshness = 'recent';
 
-      let freshness: 'fresh' | 'recent' | 'stale' = 'recent';
-      if (hoursOld <= 48) freshness = 'fresh';
-      else if (hoursOld > 21 * 24) freshness = 'stale';
-
-      const postAgeStr = hoursOld < 24 ? `${hoursOld}h ago` : `${Math.round(hoursOld / 24)}d ago`;
+      const postAgeStr = hoursOld === null
+        ? 'date unavailable'
+        : hoursOld < 24 ? `${hoursOld}h ago` : `${Math.round(hoursOld / 24)}d ago`;
 
       return {
         ...item,
-        effectiveScore,
+        effectiveScore: item.score,
         freshness,
         postAgeStr,
       };
@@ -654,11 +575,16 @@ export async function GET(req: NextRequest) {
       processedResults = processedResults.filter((r) => r.band === band);
     }
 
-    // Sort order
-    if (sort === 'fresh') {
+    // Freshness preference only changes ordering, never the displayed match percentage.
+    if (freshBoost) {
       processedResults.sort((a, b) => {
-        const timeDiff = new Date(b.job.posted_at).getTime() - new Date(a.job.posted_at).getTime();
-        return timeDiff !== 0 ? timeDiff : b.effectiveScore - a.effectiveScore;
+        const aPosted = Date.parse(a.job.posted_at || '');
+        const bPosted = Date.parse(b.job.posted_at || '');
+        const aValid = Number.isFinite(aPosted) && aPosted <= now;
+        const bValid = Number.isFinite(bPosted) && bPosted <= now;
+        if (aValid !== bValid) return aValid ? -1 : 1;
+        if (aValid && bValid && aPosted !== bPosted) return bPosted - aPosted;
+        return b.effectiveScore - a.effectiveScore;
       });
     } else {
       processedResults.sort((a, b) => b.effectiveScore - a.effectiveScore);
@@ -704,19 +630,17 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    // Market stats derivation
-    const marketContext = openJobs.length >= 10 ? await jobPoolDb.getMarketContext('general') : null;
-    const safeMarketStats = marketContext && marketContext.medianSalary > 0
-      ? {
-          median_salary: `₹${(marketContext.medianSalary / 100000).toFixed(1)}L / yr`,
-          trend: marketContext.weeklyPostingsTrend,
-          hot_skills: marketContext.hotSkills,
-        }
-      : {
-          median_salary: '₹36.5L / yr',
-          trend: [18, 22, 28, 26, 35, 42, 51, 58],
-          hot_skills: ['TypeScript', 'React', 'Go', 'System Design', 'PostgreSQL'],
-        };
+    // Market context is based only on observed pool data; unavailable metrics stay null/empty.
+    const marketContext = await jobPoolDb.getMarketContext('general');
+    const safeMarketStats = {
+      median_salary: marketContext.medianSalary === null
+        ? null
+        : `₹${(marketContext.medianSalary / 100000).toFixed(1)}L / yr`,
+      trend: marketContext.weeklyPostingsTrend,
+      hot_skills: marketContext.hotSkills,
+      sample_size: marketContext.openJobsCount,
+      includes_fixtures: marketContext.includesFixtures,
+    };
 
     return NextResponse.json({
       jobs: enrichedResults,
@@ -726,6 +650,9 @@ export async function GET(req: NextRequest) {
       market_stats: safeMarketStats,
     });
   } catch (error: any) {
+    if (isAuthenticationError(error)) {
+      return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
+    }
     console.error('Two-stage matching error:', error);
     return NextResponse.json(
       { error: error?.message || 'Matching failed' },

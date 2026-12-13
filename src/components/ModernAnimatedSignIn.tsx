@@ -1,192 +1,12 @@
 'use client';
 
-import React, { useState, useEffect, ChangeEvent, FormEvent, ReactNode } from 'react';
-import Image from 'next/image';
+import React, { useState, ChangeEvent, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { Eye, EyeOff, Zap, AlertCircle, CheckCircle2, ArrowRight } from 'lucide-react';
-import {
-  Ripple,
-  TechOrbitDisplay,
-  BoxReveal,
-  Input,
-  Label,
-  BottomGradient,
-} from '@/components/ui/modern-animated-sign-in';
+import { AlertCircle, ArrowRight, Briefcase, CheckCircle2, Compass, Eye, EyeOff, FileText, LockKeyhole, MessageCircle, ShieldCheck } from 'lucide-react';
 import { ForgotPasswordModal } from '@/components/ForgotPasswordModal';
-import { supabase } from '@/lib/supabase';
+import { hasSupabasePublicConfig, supabase } from '@/lib/supabase';
+import { apiFetch } from '@/lib/api-fetch';
 import { sounds } from '@/utils/sound';
-
-interface OrbitIcon {
-  component: () => ReactNode;
-  className: string;
-  duration?: number;
-  delay?: number;
-  radius?: number;
-  path?: boolean;
-  reverse?: boolean;
-}
-
-const iconsArray: OrbitIcon[] = [
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/34/34826e5b3315daadf4fa15f723a3c1d5ba4a89277bfd94e22ac4d7d3d54338c5.svg'
-        alt='HTML5'
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 20,
-    radius: 100,
-    path: false,
-    reverse: false,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/36/36b7d94b657d571d3f94042acbf6a4c86a5301a222f83f4b4583ad2acf6e297d.svg'
-        alt='CSS3'
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 10,
-    radius: 100,
-    path: false,
-    reverse: false,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/c9/c9191199f4049920c2fc19035b8a6664f37f4689fcd9e8434e786097e78863f0.svg'
-        alt='TypeScript'
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 210,
-    duration: 20,
-    path: false,
-    reverse: false,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/06/0656ff65fc8eeacda5c78d7f9ffe91ec1eb919db64f56e0b7dcd460af4bbd36c.svg'
-        alt='JavaScript'
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 210,
-    duration: 20,
-    delay: 20,
-    path: false,
-    reverse: false,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/f8/f8cec54589553807eb603bcaf4e056aa090196211698b056542e3cc62a2f3448.svg'
-        alt='TailwindCSS'
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 20,
-    radius: 150,
-    path: false,
-    reverse: true,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/d9/d9435c4ede7133b376c0173a80226bb3856729366707cd96e9a66e39448d0288.svg'
-        alt='Nextjs'
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 10,
-    radius: 150,
-    path: false,
-    reverse: true,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/8f/8fa7bfa54687d377b5a59f518e3c155f9fbe30282b882655bf51d6dbca61f7e0.svg'
-        alt='React'
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 270,
-    duration: 20,
-    delay: 10,
-    path: false,
-    reverse: false,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/9c/9caefea8290f845a706be220f83693e5482329ee4fa302ec01d00d2ad41ec485.svg'
-        alt='Nodejs'
-      />
-    ),
-    className: 'size-[50px] border-none bg-transparent',
-    radius: 270,
-    duration: 20,
-    delay: 20,
-    path: false,
-    reverse: false,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/14/1495be256d95ccb8f17eb3f18579ad0411ee8d3f1cae650ec72f0db3ee824c94.svg'
-        alt='PostgreSQL'
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 20,
-    radius: 330,
-    path: false,
-    reverse: true,
-  },
-  {
-    component: () => (
-      <Image
-        width={100}
-        height={100}
-        src='https://cdn.21st.dev/assets/mirror/4a/4a03ee7ec42a66e4aefed6f7c70e241850117b0769fd1cf968eb7db6be6008dc.svg'
-        alt='Supabase'
-      />
-    ),
-    className: 'size-[30px] border-none bg-transparent',
-    duration: 20,
-    delay: 10,
-    radius: 330,
-    path: false,
-    reverse: true,
-  },
-];
 
 interface ModernAnimatedSignInProps {
   onSuccess?: (user: { email: string; name?: string }) => void;
@@ -194,7 +14,6 @@ interface ModernAnimatedSignInProps {
 
 export const ModernAnimatedSignIn: React.FC<ModernAnimatedSignInProps> = ({ onSuccess }) => {
   const router = useRouter();
-  const [mounted, setMounted] = useState(false);
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -205,75 +24,59 @@ export const ModernAnimatedSignIn: React.FC<ModernAnimatedSignInProps> = ({ onSu
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState(false);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
 
-  const executeDemoLogin = async (customEmail?: string, customName?: string) => {
+  const startLocalWorkspace = async (customEmail?: string, customName?: string) => {
     sounds.playClick();
     setIsLoading(true);
     setErrorMessage(null);
-    setSuccessMessage('Authenticating demo session & launching CareerPilot Dashboard...');
+    setSuccessMessage('Creating your private workspace...');
 
     try {
-      const demoEmail = customEmail || email || 'demo.candidate@careerpilot.ai';
-      const demoName = customName || fullName || 'Aryan Raj';
+      const workspaceEmail = customEmail || email || 'candidate@careerpilot.local';
+      const workspaceName = customName || fullName || 'Candidate';
 
-      // Call server route to guarantee session cookies and profile setup
+      // The server issues a private, HTTP-only workspace session.
       const res = await fetch('/api/auth/demo-login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: demoEmail, name: demoName }),
+        body: JSON.stringify({ email: workspaceEmail, name: workspaceName }),
       });
 
       const data = await res.json();
       if (!data.success) {
-        throw new Error(data.error || 'Demo login failed');
+        throw new Error(data.error || 'Could not open your workspace.');
       }
 
-      // Set client-accessible cookies and storage
-      document.cookie = 'cp_user_id=demo-user-123; path=/; max-age=604800; SameSite=Lax';
+      // Clear legacy client-editable identity values left by older builds.
       try {
-        localStorage.setItem('cp_user_id', 'demo-user-123');
-        localStorage.setItem(
-          'careerpilot_demo_user',
-          JSON.stringify({
-            id: 'demo-user-123',
-            email: demoEmail,
-            name: demoName,
-          })
-        );
+        localStorage.removeItem('cp_user_id');
+        localStorage.removeItem('careerpilot_demo_user');
       } catch {
         // Ignore localStorage restrictions
       }
 
       sounds.playSuccess();
-      setSuccessMessage('Welcome back, Aryan! Launching your workspace...');
+      setSuccessMessage('Your private workspace is ready.');
 
       setTimeout(() => {
         setIsLoading(false);
         if (onSuccess) {
-          onSuccess({ email: demoEmail, name: demoName });
+          onSuccess({ email: workspaceEmail, name: workspaceName });
         }
         router.push(data.redirect || '/dashboard');
       }, 500);
     } catch (err: unknown) {
       setIsLoading(false);
-      setErrorMessage(err instanceof Error ? err.message : 'Demo login failed.');
+      setErrorMessage(err instanceof Error ? err.message : 'Could not open your workspace.');
     }
-  };
-
-  const handleQuickDemo = () => {
-    sounds.playClick();
-    setEmail('demo.candidate@careerpilot.ai');
-    setPassword('DemoCareer2026!');
-    setFullName('Aryan Raj');
-    setErrorMessage(null);
-    setSuccessMessage('Demo credentials filled! Click below to sign in or use 1-Click Login.');
   };
 
   const handleGoogleLogin = async () => {
     sounds.playClick();
+    if (!hasSupabasePublicConfig) {
+      setErrorMessage('Google sign-in is unavailable until Supabase Auth is configured.');
+      return;
+    }
     setIsLoading(true);
     setErrorMessage(null);
     try {
@@ -304,13 +107,8 @@ export const ModernAnimatedSignIn: React.FC<ModernAnimatedSignInProps> = ({ onSu
       return;
     }
 
-    // Fast-path for demo user evaluation (bypasses unconfirmed email blocks)
-    const isDemo =
-      email.toLowerCase().includes('demo') ||
-      email.toLowerCase() === 'demo.candidate@careerpilot.ai';
-
-    if (isDemo) {
-      await executeDemoLogin(email, fullName);
+    if (!hasSupabasePublicConfig) {
+      setErrorMessage('Account sign-in is not configured. Use the local workspace option in this environment.');
       return;
     }
 
@@ -343,7 +141,7 @@ export const ModernAnimatedSignIn: React.FC<ModernAnimatedSignInProps> = ({ onSu
         });
 
         if (signInError) {
-          // If this is an unconfirmed email error or user not found, try auto sign up or offer demo
+          // If credentials are not found, allow Supabase Auth to create the account.
           if (
             signInError.message.includes('Invalid login credentials') ||
             signInError.message.includes('User not found')
@@ -365,7 +163,7 @@ export const ModernAnimatedSignIn: React.FC<ModernAnimatedSignInProps> = ({ onSu
 
         if (signInError) {
           if (signInError.message.includes('Email not confirmed') || (signInError as any).code === 'email_not_confirmed') {
-            throw new Error('Email is not confirmed yet in Supabase Auth. Click "Demo Fill" to test with the verified demo account.');
+            throw new Error('Email is not confirmed in the configured Supabase project. Confirm it there, then sign in again.');
           }
           throw signInError;
         }
@@ -378,7 +176,7 @@ export const ModernAnimatedSignIn: React.FC<ModernAnimatedSignInProps> = ({ onSu
       // Check whether user should go to /onboarding or /dashboard
       let targetRoute = '/onboarding';
       try {
-        const checkRes = await fetch('/api/profile');
+        const checkRes = await apiFetch('/api/profile');
         const checkData = await checkRes.json();
         if (checkData.success && checkData.profile?.onboarding_complete) {
           targetRoute = '/dashboard';
@@ -400,303 +198,271 @@ export const ModernAnimatedSignIn: React.FC<ModernAnimatedSignInProps> = ({ onSu
     }
   };
 
-  if (!mounted) {
-    return (
-      <section className='min-h-screen w-full flex items-center justify-center bg-[#F7F8FB] text-[#475569]'>
-        <div className='w-96 p-8 bg-white border border-[#E2E8F0] rounded-2xl shadow-sm space-y-4 animate-pulse'>
-          <div className='h-8 bg-slate-100 rounded-lg w-3/4' />
-          <div className='h-4 bg-slate-100 rounded w-1/2' />
-          <div className='h-10 bg-slate-100 rounded-xl' />
-          <div className='h-10 bg-slate-100 rounded-xl' />
-          <div className='h-11 bg-cyan-600/30 rounded-xl' />
-        </div>
-      </section>
-    );
-  }
-
   return (
-    <section
-      suppressHydrationWarning
-      className='min-h-screen w-full flex max-lg:flex-col items-center justify-center relative overflow-hidden bg-[#F7F8FB] text-[#475569]'
-    >
+    <section className='grid min-h-[calc(100vh-52px)] w-full bg-[var(--bg)] text-[var(--text-2)] lg:grid-cols-[1.03fr_0.97fr]'>
       <ForgotPasswordModal
         isOpen={isForgotPasswordOpen}
         onClose={() => setIsForgotPasswordOpen(false)}
         defaultEmail={email}
       />
 
-      {/* Left Side: Tech Orbit Display & Ripple Effect */}
-      <div className='relative flex flex-col justify-center items-center w-1/2 h-[100dvh] max-lg:hidden overflow-hidden border-r border-[#E2E8F0] bg-[#F8FAFC]'>
-        <Ripple mainCircleSize={120} numCircles={10} />
-        <TechOrbitDisplay iconsArray={iconsArray} text='CareerPilot AI' />
+      {/* A warm, editorial welcome panel instead of tech-themed animation. */}
+      <aside className='relative hidden min-h-[calc(100vh-52px)] overflow-hidden bg-[#F8EFEC] px-10 py-10 lg:flex lg:flex-col lg:justify-between xl:px-16 xl:py-12'>
+        <div aria-hidden='true' className='pointer-events-none absolute -right-28 top-20 h-[25rem] w-[25rem] rounded-full border-[1px] border-white/70' />
+        <div aria-hidden='true' className='pointer-events-none absolute -right-16 top-32 h-[21rem] w-[21rem] rounded-full border-[1px] border-rose-200/70' />
+        <div aria-hidden='true' className='pointer-events-none absolute bottom-16 left-10 h-40 w-40 rounded-full bg-white/40 blur-3xl' />
 
-        {/* Ambient watermark info */}
-        <div className='absolute bottom-8 left-8 flex items-center gap-2 text-xs font-semibold text-[#94A3B8]'>
-          <span className='w-2 h-2 rounded-full bg-cyan-600 animate-pulse' />
-          <span>Supabase Cloud Connected • CareerPilot SaaS</span>
+        <div className='relative z-10 flex items-center gap-3'>
+          <span className='flex h-11 w-11 items-center justify-center rounded-2xl bg-cyan-600 text-white shadow-sm'>
+            <Briefcase className='h-5 w-5' strokeWidth={1.8} />
+          </span>
+          <span>
+            <span className='block text-lg font-bold tracking-tight text-[var(--text-1)]'>CareerPilot</span>
+            <span className='mt-0.5 block text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--text-3)]'>A career workspace</span>
+          </span>
         </div>
-      </div>
 
-      {/* Right Side: Animated Auth Form */}
-      <div className='w-full lg:w-1/2 min-h-[100dvh] flex flex-col justify-center items-center px-6 sm:px-12 py-10'>
-        <div className='max-md:w-full flex flex-col gap-4 w-96 mx-auto bg-white border border-[#E2E8F0] rounded-2xl shadow-sm p-8'>
-          {/* Header Title with BoxReveal */}
-          <div className='flex items-center justify-between'>
-            <BoxReveal boxColor='var(--skeleton)' duration={0.3}>
-              <h2 className='font-black text-2xl sm:text-3xl text-[#0F172A] font-heading tracking-tight'>
-                {mode === 'signin' ? 'Welcome back' : 'Create account'}
-              </h2>
-            </BoxReveal>
+        <div className='relative z-10 my-12 max-w-2xl'>
+          <p className='inline-flex items-center gap-2 rounded-full border border-rose-200 bg-white/70 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-cyan-800'>
+            <span className='h-2 w-2 rounded-full bg-cyan-600' />
+            Make the search feel more manageable
+          </p>
+          <h1 className='mt-7 max-w-xl font-serif text-5xl font-medium leading-[1.08] tracking-tight text-[var(--text-1)] xl:text-6xl'>
+            Your next move, at a pace that feels <span className='italic text-cyan-700'>right for you.</span>
+          </h1>
+          <p className='mt-6 max-w-lg text-base leading-7 text-[var(--text-2)]'>
+            Keep the important pieces together: roles you are exploring, materials you want to review, and conversations you are preparing for.
+          </p>
 
-            {/* Quick Demo Fill & 1-Click Login buttons */}
-            <div className='flex items-center gap-1.5'>
-              <button
-                suppressHydrationWarning
-                type='button'
-                onClick={handleQuickDemo}
-                className='px-2.5 py-1.5 rounded-xl bg-[#ECFEFF] hover:bg-cyan-100 text-cyan-800 text-xs font-bold flex items-center gap-1 transition-all cursor-pointer border border-cyan-200 shadow-sm'
-                title='Fill demo credentials'
-              >
-                <Zap className='w-3.5 h-3.5 text-cyan-600' />
-                <span>Demo Fill</span>
-              </button>
-
-              <button
-                suppressHydrationWarning
-                type='button'
-                onClick={() => executeDemoLogin()}
-                className='px-2.5 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-700 text-white text-xs font-bold flex items-center gap-1 transition-all cursor-pointer shadow-sm'
-                title='Instant login with verified demo account'
-              >
-                <span>Login</span>
-                <ArrowRight className='w-3 h-3' />
-              </button>
+          <div className='mt-10 max-w-xl overflow-hidden rounded-[26px] border border-white/90 bg-white/85 shadow-[0_20px_55px_-38px_rgba(94,52,47,0.38)] backdrop-blur-sm'>
+            <div className='flex items-center justify-between gap-4 border-b border-[var(--border)] px-5 py-4 sm:px-6'>
+              <div>
+                <p className='text-sm font-semibold text-[var(--text-1)]'>A thoughtful place to begin</p>
+                <p className='mt-1 text-xs text-[var(--text-3)]'>Your search, organized around you</p>
+              </div>
+              <span className='rounded-full bg-[#FDF0EC] px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-cyan-800'>One step at a time</span>
+            </div>
+            <div className='divide-y divide-[var(--border)] px-5 sm:px-6'>
+              <div className='flex items-center gap-4 py-4'>
+                <span className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FDF0EC] text-cyan-700'><Compass className='h-4 w-4' /></span>
+                <div className='min-w-0 flex-1'>
+                  <p className='text-sm font-semibold text-[var(--text-1)]'>Explore roles that fit</p>
+                  <p className='mt-0.5 text-xs leading-5 text-[var(--text-3)]'>See why a role may suit your experience.</p>
+                </div>
+                <span className='text-xs font-medium text-[var(--text-3)]'>01</span>
+              </div>
+              <div className='flex items-center gap-4 py-4'>
+                <span className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FDF0EC] text-cyan-700'><FileText className='h-4 w-4' /></span>
+                <div className='min-w-0 flex-1'>
+                  <p className='text-sm font-semibold text-[var(--text-1)]'>Shape your materials</p>
+                  <p className='mt-0.5 text-xs leading-5 text-[var(--text-3)]'>Review every draft before you use it.</p>
+                </div>
+                <span className='text-xs font-medium text-[var(--text-3)]'>02</span>
+              </div>
+              <div className='flex items-center gap-4 py-4'>
+                <span className='flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FDF0EC] text-cyan-700'><MessageCircle className='h-4 w-4' /></span>
+                <div className='min-w-0 flex-1'>
+                  <p className='text-sm font-semibold text-[var(--text-1)]'>Prepare for what is next</p>
+                  <p className='mt-0.5 text-xs leading-5 text-[var(--text-3)]'>Keep interview notes and plans in reach.</p>
+                </div>
+                <span className='text-xs font-medium text-[var(--text-3)]'>03</span>
+              </div>
             </div>
           </div>
+        </div>
 
-          <BoxReveal boxColor='var(--skeleton)' duration={0.3} className='pb-1'>
-            <p className='text-[#475569] text-xs sm:text-sm max-w-sm'>
-              {mode === 'signin'
-                ? 'Sign in to access your autonomous job agents'
-                : 'Register your account to begin CareerPilot Onboarding'}
+        <div className='relative z-10 flex max-w-lg items-start gap-3 border-t border-rose-200/80 pt-5 text-xs leading-5 text-[var(--text-2)]'>
+          <ShieldCheck className='mt-0.5 h-4 w-4 shrink-0 text-cyan-700' />
+          <p><span className='font-semibold text-[var(--text-1)]'>You stay in control.</span> Your materials remain drafts until you decide what to do with them.</p>
+        </div>
+      </aside>
+
+      {/* Sign-in area: clear labels, calm spacing, and no distracting motion. */}
+      <div className='relative flex min-h-[calc(100vh-52px)] items-center justify-center overflow-hidden px-5 py-8 sm:px-10 lg:px-12'>
+        <div aria-hidden='true' className='pointer-events-none absolute -right-20 top-8 h-56 w-56 rounded-full bg-rose-100/60 blur-3xl lg:hidden' />
+        <div className='relative z-10 w-full max-w-md'>
+          <div className='mb-7 flex items-center gap-3 lg:hidden'>
+            <span className='flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-600 text-white'>
+              <Briefcase className='h-5 w-5' strokeWidth={1.8} />
+            </span>
+            <span>
+              <span className='block text-base font-bold text-[var(--text-1)]'>CareerPilot</span>
+              <span className='text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--text-3)]'>A career workspace</span>
+            </span>
+          </div>
+
+          <div className='mb-6'>
+            <p className='text-[11px] font-bold uppercase tracking-[0.17em] text-cyan-700'>Your workspace</p>
+            <h2 className='mt-2 font-serif text-4xl font-medium tracking-tight text-[var(--text-1)]'>
+              {hasSupabasePublicConfig ? (mode === 'signin' ? 'Welcome back.' : 'Let’s get started.') : 'A calmer place to plan.'}
+            </h2>
+            <p className='mt-3 text-sm leading-6 text-[var(--text-2)]'>
+              {hasSupabasePublicConfig
+                ? mode === 'signin'
+                  ? 'Sign in to pick up where you left off.'
+                  : 'Create an account for your career workspace.'
+                : 'Gather your next steps, review your drafts, and move forward when you are ready.'}
             </p>
-          </BoxReveal>
+          </div>
 
-          {/* Feedback alerts */}
-          {errorMessage && (
-            <div className='p-3 rounded-xl bg-[#FFF1F2] border border-rose-200 text-rose-800 text-xs flex items-center gap-2'>
-              <AlertCircle className='w-4 h-4 text-rose-600 shrink-0' />
-              <span>{errorMessage}</span>
-            </div>
-          )}
-
-          {successMessage && (
-            <div className='p-3 rounded-xl bg-[#ECFDF5] border border-emerald-200 text-emerald-800 text-xs flex items-center gap-2'>
-              <CheckCircle2 className='w-4 h-4 text-emerald-600 shrink-0' />
-              <span>{successMessage}</span>
-            </div>
-          )}
-
-          {/* Google Login Button */}
-          <BoxReveal
-            boxColor='var(--skeleton)'
-            duration={0.3}
-            overflow='visible'
-            width='unset'
-          >
-            <button
-              suppressHydrationWarning
-              className='g-button group/btn bg-white hover:bg-slate-50 w-full rounded-xl border border-[#E2E8F0] h-10 font-medium outline-hidden hover:cursor-pointer transition-all shadow-sm'
-              type='button'
-              onClick={handleGoogleLogin}
-            >
-              <span className='flex items-center justify-center w-full h-full gap-3 text-xs sm:text-sm text-[#0F172A]'>
-                <Image
-                  src='https://cdn.21st.dev/assets/mirror/89/8948eafec4a9c68b2b3a78a756b4474c05e53431f208149556fb669e3c429be2.png'
-                  width={20}
-                  height={20}
-                  alt='Google Icon'
-                />
-                Continue with Google
-              </span>
-              <BottomGradient />
-            </button>
-          </BoxReveal>
-
-          <BoxReveal boxColor='var(--skeleton)' duration={0.3} width='100%'>
-            <div className='flex items-center gap-4 my-1'>
-              <hr className='flex-1 border-1 border-dashed border-[#E2E8F0]' />
-              <p className='text-[#94A3B8] text-[11px] uppercase tracking-wider font-semibold'>
-                or continue with email
-              </p>
-              <hr className='flex-1 border-1 border-dashed border-[#E2E8F0]' />
-            </div>
-          </BoxReveal>
-
-          {/* Form */}
-          <form
-            suppressHydrationWarning
-            onSubmit={handleSubmit}
-            className='space-y-3.5'
-          >
-            {mode === 'register' && (
-              <div className='flex flex-col gap-1.5'>
-                <BoxReveal boxColor='var(--skeleton)' duration={0.3}>
-                  <Label htmlFor='fullName'>
-                    Full Name <span className='text-rose-500'>*</span>
-                  </Label>
-                </BoxReveal>
-
-                <BoxReveal
-                  width='100%'
-                  boxColor='var(--skeleton)'
-                  duration={0.3}
-                  className='flex flex-col w-full'
-                >
-                  <Input
-                    suppressHydrationWarning
-                    type='text'
-                    id='fullName'
-                    required
-                    placeholder='Aryan Raj'
-                    value={fullName}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setFullName(e.target.value)
-                    }
-                  />
-                </BoxReveal>
+          <div className='rounded-[26px] border border-[var(--border)] bg-[var(--surface)] p-6 shadow-[0_20px_55px_-34px_rgba(94,52,47,0.3)] sm:p-8'>
+            {errorMessage && (
+              <div role='alert' className='mb-4 flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm leading-5 text-rose-800'>
+                <AlertCircle className='mt-0.5 h-4 w-4 shrink-0 text-rose-600' />
+                <span>{errorMessage}</span>
               </div>
             )}
 
-            {/* Email Field */}
-            <div className='flex flex-col gap-1.5'>
-              <BoxReveal boxColor='var(--skeleton)' duration={0.3}>
-                <Label htmlFor='email'>
-                  Email Address <span className='text-rose-500'>*</span>
-                </Label>
-              </BoxReveal>
-
-              <BoxReveal
-                width='100%'
-                boxColor='var(--skeleton)'
-                duration={0.3}
-                className='flex flex-col w-full'
-              >
-                <Input
-                  suppressHydrationWarning
-                  type='email'
-                  id='email'
-                  required
-                  placeholder='user@example.com'
-                  value={email}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                    setEmail(e.target.value)
-                  }
-                />
-              </BoxReveal>
-            </div>
-
-            {/* Password Field */}
-            <div className='flex flex-col gap-1.5'>
-              <div className='flex items-center justify-between'>
-                <BoxReveal boxColor='var(--skeleton)' duration={0.3}>
-                  <Label htmlFor='password'>
-                    Password <span className='text-rose-500'>*</span>
-                  </Label>
-                </BoxReveal>
-
-                {mode === 'signin' && (
-                  <button
-                    suppressHydrationWarning
-                    type='button'
-                    onClick={() => setIsForgotPasswordOpen(true)}
-                    className='text-xs font-semibold text-cyan-600 hover:text-cyan-700 cursor-pointer outline-hidden'
-                  >
-                    Forgot password?
-                  </button>
-                )}
+            {successMessage && (
+              <div role='status' className='mb-4 flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-sm leading-5 text-emerald-800'>
+                <CheckCircle2 className='mt-0.5 h-4 w-4 shrink-0 text-emerald-700' />
+                <span>{successMessage}</span>
               </div>
+            )}
 
-              <BoxReveal
-                width='100%'
-                boxColor='var(--skeleton)'
-                duration={0.3}
-                className='flex flex-col w-full'
-              >
-                <div className='relative'>
-                  <Input
-                    suppressHydrationWarning
-                    type={showPassword ? 'text' : 'password'}
-                    id='password'
-                    required
-                    placeholder='••••••••••••'
-                    value={password}
-                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                      setPassword(e.target.value)
-                    }
-                  />
-
-                  <button
-                    suppressHydrationWarning
-                    type='button'
-                    onClick={() => setShowPassword(!showPassword)}
-                    className='absolute inset-y-0 right-0 pr-3 flex items-center text-sm text-[#94A3B8] hover:text-[#0F172A] cursor-pointer'
-                  >
-                    {showPassword ? (
-                      <Eye className='h-4 w-4' />
-                    ) : (
-                      <EyeOff className='h-4 w-4' />
-                    )}
-                  </button>
-                </div>
-              </BoxReveal>
-            </div>
-
-            {/* Primary Submit Button: cyan-600 background with white text */}
-            <div className='pt-2'>
-              <BoxReveal
-                width='100%'
-                boxColor='var(--skeleton)'
-                duration={0.3}
-                overflow='visible'
-              >
+            {hasSupabasePublicConfig ? (
+              <div className='space-y-5'>
                 <button
-                  suppressHydrationWarning
-                  disabled={isLoading}
-                  className='bg-cyan-600 hover:bg-cyan-700 text-white font-bold text-sm rounded-xl h-11 w-full shadow-sm outline-hidden hover:cursor-pointer disabled:opacity-60 transition-all flex items-center justify-center gap-2'
-                  type='submit'
-                >
-                  {isLoading
-                    ? 'Authenticating with CareerPilot...'
-                    : mode === 'signin'
-                    ? 'Sign In & Launch Workspace →'
-                    : 'Create Account & Begin →'}
-                  <BottomGradient />
-                </button>
-              </BoxReveal>
-            </div>
-
-            {/* Switch Mode Button */}
-            <BoxReveal boxColor='var(--skeleton)' duration={0.3}>
-              <div className='mt-3 text-center'>
-                <button
-                  suppressHydrationWarning
                   type='button'
-                  className='text-xs text-[#475569] hover:text-cyan-700 cursor-pointer outline-hidden font-medium'
-                  onClick={() => {
-                    sounds.playClick();
-                    setMode(mode === 'signin' ? 'register' : 'signin');
-                    setErrorMessage(null);
-                    setSuccessMessage(null);
-                  }}
+                  onClick={handleGoogleLogin}
+                  disabled={isLoading}
+                  className='flex h-12 w-full items-center justify-center gap-3 rounded-xl border border-[var(--border)] bg-white text-sm font-semibold text-[var(--text-1)] transition hover:border-rose-300 hover:bg-[#FFFAF9] focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-600/15 disabled:cursor-not-allowed disabled:opacity-60'
                 >
-                  {mode === 'signin'
-                    ? "Don't have an account? Sign up"
-                    : 'Already have an account? Sign in'}
+                  <span className='flex h-7 w-7 items-center justify-center rounded-full border border-[var(--border)] bg-white text-sm font-bold text-rose-600'>G</span>
+                  Continue with Google
                 </button>
+
+                <div className='flex items-center gap-3 text-[11px] font-medium text-[var(--text-3)]'>
+                  <span className='h-px flex-1 bg-[var(--border)]' />
+                  <span>or use your email</span>
+                  <span className='h-px flex-1 bg-[var(--border)]' />
+                </div>
+
+                <form onSubmit={handleSubmit} className='space-y-4'>
+                  {mode === 'register' && (
+                    <div>
+                      <label htmlFor='fullName' className='text-sm font-semibold text-[var(--text-1)]'>Full name</label>
+                      <input
+                        id='fullName'
+                        name='name'
+                        type='text'
+                        required
+                        autoComplete='name'
+                        placeholder='How should we address you?'
+                        value={fullName}
+                        onChange={(event: ChangeEvent<HTMLInputElement>) => setFullName(event.target.value)}
+                        className='mt-2 h-12 w-full rounded-xl border border-[var(--border)] bg-[#FFFEFD] px-4 text-sm text-[var(--text-1)] placeholder:text-[var(--text-3)] transition focus:border-cyan-600 focus:outline-none focus:ring-4 focus:ring-cyan-600/10'
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label htmlFor='email' className='text-sm font-semibold text-[var(--text-1)]'>Email address</label>
+                    <input
+                      id='email'
+                      name='email'
+                      type='email'
+                      required
+                      autoComplete='email'
+                      placeholder='you@example.com'
+                      value={email}
+                      onChange={(event: ChangeEvent<HTMLInputElement>) => setEmail(event.target.value)}
+                      className='mt-2 h-12 w-full rounded-xl border border-[var(--border)] bg-[#FFFEFD] px-4 text-sm text-[var(--text-1)] placeholder:text-[var(--text-3)] transition focus:border-cyan-600 focus:outline-none focus:ring-4 focus:ring-cyan-600/10'
+                    />
+                  </div>
+
+                  <div>
+                    <div className='flex items-center justify-between gap-3'>
+                      <label htmlFor='password' className='text-sm font-semibold text-[var(--text-1)]'>Password</label>
+                      {mode === 'signin' && (
+                        <button
+                          type='button'
+                          onClick={() => setIsForgotPasswordOpen(true)}
+                          className='text-xs font-semibold text-cyan-700 underline decoration-transparent underline-offset-4 transition hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600/30'
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div className='relative mt-2'>
+                      <input
+                        id='password'
+                        name='password'
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                        placeholder='Enter your password'
+                        value={password}
+                        onChange={(event: ChangeEvent<HTMLInputElement>) => setPassword(event.target.value)}
+                        className='h-12 w-full rounded-xl border border-[var(--border)] bg-[#FFFEFD] px-4 pr-12 text-sm text-[var(--text-1)] placeholder:text-[var(--text-3)] transition focus:border-cyan-600 focus:outline-none focus:ring-4 focus:ring-cyan-600/10'
+                      />
+                      <button
+                        type='button'
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        onClick={() => setShowPassword(!showPassword)}
+                        className='absolute inset-y-0 right-0 flex items-center px-4 text-[var(--text-3)] transition hover:text-[var(--text-1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cyan-600/30'
+                      >
+                        {showPassword ? <Eye className='h-4 w-4' /> : <EyeOff className='h-4 w-4' />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type='submit'
+                    disabled={isLoading}
+                    className='group flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-cyan-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-600/20 disabled:cursor-not-allowed disabled:opacity-60'
+                  >
+                    {isLoading ? 'Signing you in…' : mode === 'signin' ? 'Sign in to your workspace' : 'Create your account'}
+                    {!isLoading && <ArrowRight className='h-4 w-4 transition-transform group-hover:translate-x-0.5' />}
+                  </button>
+
+                  <p className='pt-1 text-center text-sm text-[var(--text-2)]'>
+                    {mode === 'signin' ? 'New to CareerPilot?' : 'Already have an account?'}{' '}
+                    <button
+                      type='button'
+                      className='font-semibold text-cyan-700 underline decoration-transparent underline-offset-4 transition hover:decoration-current focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-600/30'
+                      onClick={() => {
+                        sounds.playClick();
+                        setMode(mode === 'signin' ? 'register' : 'signin');
+                        setErrorMessage(null);
+                        setSuccessMessage(null);
+                      }}
+                    >
+                      {mode === 'signin' ? 'Create an account' : 'Sign in'}
+                    </button>
+                  </p>
+                </form>
               </div>
-            </BoxReveal>
-          </form>
+            ) : process.env.NODE_ENV !== 'production' ? (
+              <div className='space-y-4'>
+                <div className='flex items-start gap-3 rounded-2xl border border-rose-200 bg-[#FDF0EC] p-4'>
+                  <span className='flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-cyan-700 shadow-sm'><LockKeyhole className='h-4 w-4' /></span>
+                  <div>
+                    <p className='text-sm font-semibold text-[var(--text-1)]'>Private local workspace</p>
+                    <p className='mt-1 text-xs leading-5 text-[var(--text-2)]'>Account sign-in is not configured here. This temporary local preview stores records in server memory and resets when the server restarts.</p>
+                  </div>
+                </div>
+                <button
+                  type='button'
+                  onClick={() => startLocalWorkspace()}
+                  disabled={isLoading}
+                  className='group flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-cyan-700 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-cyan-600/20 disabled:cursor-not-allowed disabled:opacity-60'
+                >
+                  {isLoading ? 'Opening your temporary workspace…' : 'Continue to temporary workspace'}
+                  {!isLoading && <ArrowRight className='h-4 w-4 transition-transform group-hover:translate-x-0.5' />}
+                </button>
+                <p className='text-center text-xs leading-5 text-[var(--text-3)]'>No applications are sent. Everything stays a draft until you choose otherwise.</p>
+              </div>
+            ) : (
+              <div className='rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-800'>
+                Sign-in is not configured for this workspace yet. Please contact your administrator.
+              </div>
+            )}
+          </div>
+
+          <p className='mx-auto mt-5 max-w-sm text-center text-xs leading-5 text-[var(--text-3)]'>
+            Your plans and drafts stay yours. Nothing is submitted to an employer from this screen.
+          </p>
         </div>
       </div>
     </section>

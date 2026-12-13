@@ -1,34 +1,46 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuthUserId } from '@/lib/auth-user';
+import { getAuthUserEmail, getAuthUserId, isAuthenticationError } from '@/lib/auth-user';
+import { hasSupabaseServiceRole } from '@/lib/supabase-admin';
 import { onboardingDb } from '@/lib/onboarding-db';
 
+export const dynamic = 'force-dynamic';
+
+function configurationError() {
+  return NextResponse.json(
+    { success: false, error: 'Profile storage is not configured. Add the server-side Supabase service-role key.' },
+    { status: 503 }
+  );
+}
+
+function authenticationError() {
+  return NextResponse.json({ success: false, error: 'Authentication required.' }, { status: 401 });
+}
+
+function isValidEmail(value: unknown): value is string {
+  return typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
 export async function GET(req: NextRequest) {
+  if (process.env.NODE_ENV === 'production' && !hasSupabaseServiceRole) return configurationError();
+
   try {
     const userId = await getAuthUserId(req);
 
-    // Fetch existing or initialize default records on first visit
+    // First visit gets neutral defaults only; never seed sample candidate details.
     let profile = await onboardingDb.getProfile(userId);
     if (!profile) {
-      const isDemo = userId === 'demo-user-123';
       profile = await onboardingDb.upsertProfile(userId, {
-        user_id: userId,
-        full_name: isDemo ? 'Aryan Raj' : undefined,
-        current_company: isDemo ? 'TechScale Systems' : undefined,
-        current_title: isDemo ? 'Staff Systems Engineer' : undefined,
-        target_roles: isDemo ? ['Staff Systems Engineer', 'Senior Full Stack Engineer'] : undefined,
-        target_locations: isDemo ? ['Bengaluru', 'Remote'] : undefined,
-        resume_skills: isDemo
-          ? ['TypeScript', 'Node.js', 'React', 'Go', 'System Design', 'PostgreSQL', 'Docker', 'AWS']
-          : undefined,
         currency: 'INR',
-        onboarding_complete: isDemo ? true : false,
+        onboarding_complete: false,
+        resume_url: null,
+        resume_file_name: null,
+        resume_skills: [],
       });
     }
 
     let preferences = await onboardingDb.getPreferences(userId);
     if (!preferences) {
       preferences = await onboardingDb.upsertPreferences(userId, {
-        user_id: userId,
         mode: 'copilot',
         auto_apply_threshold: 80,
         daily_cap: 5,
@@ -40,31 +52,15 @@ export async function GET(req: NextRequest) {
 
     let screeningAnswers = await onboardingDb.getScreeningAnswers(userId);
     if (!screeningAnswers) {
-      preferences = await onboardingDb.upsertPreferences(userId, {
-        user_id: userId,
-        mode: 'copilot',
-        auto_apply_threshold: 80,
-        daily_cap: 5,
-        notify_email: true,
-      });
       screeningAnswers = await onboardingDb.upsertScreeningAnswers(userId, {
-        user_id: userId,
-        authorized_to_work: true,
-        requires_sponsorship: false,
-        about_yourself:
-          'Staff Systems Engineer experienced in distributed platforms and high-scale architecture.',
         ai_drafted: false,
       });
     }
 
-    return NextResponse.json({
-      success: true,
-      userId,
-      profile,
-      preferences,
-      screeningAnswers,
-    });
+    const authEmail = await getAuthUserEmail(req);
+    return NextResponse.json({ success: true, userId, authEmail, profile, preferences, screeningAnswers });
   } catch (error: unknown) {
+    if (isAuthenticationError(error)) return authenticationError();
     console.error('[GET /api/profile] Error:', error);
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : 'Internal Server Error' },
@@ -74,23 +70,36 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  if (process.env.NODE_ENV === 'production' && !hasSupabaseServiceRole) return configurationError();
+
   try {
     const userId = await getAuthUserId(req);
-    const body = await req.json();
-
+    const body = await req.json().catch(() => ({}));
     const { profile, preferences, screeningAnswers } = body;
 
     let updatedProfile = null;
     let updatedPreferences = null;
     let updatedScreening = null;
 
-    if (profile) {
-      updatedProfile = await onboardingDb.upsertProfile(userId, profile);
+    if (profile && typeof profile === 'object' && !Array.isArray(profile)) {
+      if (profile.email && (!isValidEmail(profile.email) || profile.email.trim().length > 254)) {
+        return NextResponse.json({ success: false, error: 'Provide a valid email address.' }, { status: 400 });
+      }
+      // Uploaded files are discarded. Parser-derived fields are server-owned;
+      // accepting skills or experience counts from the browser would let a
+      // client replace extracted facts with fabricated profile data.
+      const safeProfile = { ...profile, resume_url: null };
+      if (typeof safeProfile.email === 'string') safeProfile.email = safeProfile.email.trim().slice(0, 254);
+      delete safeProfile.user_id;
+      delete safeProfile.resume_skills;
+      delete safeProfile.resume_file_name;
+      delete safeProfile.years_experience;
+      updatedProfile = await onboardingDb.upsertProfile(userId, safeProfile);
     }
-    if (preferences) {
+    if (preferences && typeof preferences === 'object' && !Array.isArray(preferences)) {
       updatedPreferences = await onboardingDb.upsertPreferences(userId, preferences);
     }
-    if (screeningAnswers) {
+    if (screeningAnswers && typeof screeningAnswers === 'object' && !Array.isArray(screeningAnswers)) {
       updatedScreening = await onboardingDb.upsertScreeningAnswers(userId, screeningAnswers);
     }
 
@@ -102,6 +111,7 @@ export async function PATCH(req: NextRequest) {
       screeningAnswers: updatedScreening || (await onboardingDb.getScreeningAnswers(userId)),
     });
   } catch (error: unknown) {
+    if (isAuthenticationError(error)) return authenticationError();
     console.error('[PATCH /api/profile] Error:', error);
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : 'Internal Server Error' },

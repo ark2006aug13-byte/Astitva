@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthUserId } from '@/lib/auth-user';
 import { onboardingDb } from '@/lib/onboarding-db';
 import { submissionDb } from '@/lib/submission-db';
-import { supabase } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
 

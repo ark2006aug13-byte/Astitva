@@ -1,131 +1,117 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabase } from '@/lib/supabase';
+import { getAuthUserId, isAuthenticationError } from '@/lib/auth-user';
+import { hasSupabaseServiceRole } from '@/lib/supabase-admin';
+import { onboardingDb } from '@/lib/onboarding-db';
+import {
+  extractRawTextFromBuffer,
+  parseResumeWithLLM,
+  persistParsedResume,
+} from '@/lib/resume-intelligence';
+import { MAX_FILE_SIZE_BYTES } from '@/lib/security/file-validator';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+function authError() {
+  return NextResponse.json({ success: false, error: 'Sign in before saving profile data.' }, { status: 401 });
+}
+
+function configError() {
+  return NextResponse.json(
+    { success: false, error: 'Profile storage is not configured.' },
+    { status: 503 }
+  );
+}
 
 export async function POST(req: NextRequest) {
+  if (process.env.NODE_ENV === 'production' && !hasSupabaseServiceRole) return configError();
+
   try {
+    const userId = await getAuthUserId(req);
     const formData = await req.formData();
-    const fullName = (formData.get('fullName') as string || '').trim();
-    const email = (formData.get('email') as string || '').trim();
-    const phone = (formData.get('phone') as string || '').trim();
-    const targetRole = (formData.get('targetRole') as string || '').trim();
-    const skills = (formData.get('skills') as string || '').trim();
-    const notes = (formData.get('notes') as string || '').trim();
-    const resumeFile = formData.get('resume') as File | null;
+    const fullName = String(formData.get('fullName') || '').trim().slice(0, 120);
+    const phone = String(formData.get('phone') || '').trim().slice(0, 40);
+    const targetRole = String(formData.get('targetRole') || '').trim().slice(0, 120);
+    const file = formData.get('resume');
 
-    if (!email) {
-      return NextResponse.json(
-        { success: false, error: 'Email is required' },
-        { status: 400 }
-      );
-    }
+    let parsedResume: Awaited<ReturnType<typeof parseResumeWithLLM>>['parsed'] | null = null;
+    let fileName: string | null = null;
 
-    let resumeFileName = '';
-    let resumeUrl = '';
-
-    // 1. Upload Resume File to Supabase Storage if present
-    if (resumeFile && resumeFile.size > 0) {
-      resumeFileName = resumeFile.name;
-      const fileBytes = await resumeFile.arrayBuffer();
-      const buffer = Buffer.from(fileBytes);
-      const safePath = `${Date.now()}_${resumeFileName.replace(/\s+/g, '_')}`;
-
-      try {
-        const { data: storageData, error: storageErr } = await supabase.storage
-          .from('resumes')
-          .upload(safePath, buffer, {
-            contentType: resumeFile.type || 'application/pdf',
-            upsert: true,
-          });
-
-        if (!storageErr && storageData) {
-          const { data: publicUrlData } = supabase.storage
-            .from('resumes')
-            .getPublicUrl(safePath);
-          resumeUrl = publicUrlData.publicUrl;
-        } else if (storageErr) {
-          console.warn('[Supabase Storage] Notice:', storageErr.message);
-        }
-      } catch (storageEx) {
-        console.warn('[Supabase Storage] Exception:', storageEx);
+    if (file && typeof file !== 'string' && typeof file.arrayBuffer === 'function' && file.size > 0) {
+      if (file.size > MAX_FILE_SIZE_BYTES) {
+        return NextResponse.json({ success: false, error: 'Resume must be 5 MB or smaller.' }, { status: 413 });
       }
+      fileName = file.name.slice(0, 180);
+      const rawText = await extractRawTextFromBuffer(Buffer.from(await file.arrayBuffer()), file.name, file.type);
+      parsedResume = (await parseResumeWithLLM(rawText)).parsed;
+      await persistParsedResume(userId, parsedResume, fileName);
     }
 
-    // 2. Insert into Supabase 'user_data' table
-    let supabaseRecord = null;
-    let supabaseSaved = false;
-    let supabaseError = null;
-
-    try {
-      const { data: insertData, error: insertError } = await supabase
-        .from('user_data')
-        .insert([
-          {
-            full_name: fullName || email.split('@')[0],
-            email,
-            phone: phone || null,
-            target_role: targetRole || null,
-            skills: skills || null,
-            notes: notes || null,
-            resume_file_name: resumeFileName || null,
-            resume_url: resumeUrl || null,
-            created_at: new Date().toISOString(),
-          },
-        ])
-        .select();
-
-      if (!insertError && insertData && insertData.length > 0) {
-        supabaseRecord = insertData[0];
-        supabaseSaved = true;
-      } else if (insertError) {
-        supabaseError = insertError.message;
-        console.warn('[Supabase Table] Insert warning:', insertError.message);
-      }
-    } catch (dbEx: unknown) {
-      supabaseError = dbEx instanceof Error ? dbEx.message : String(dbEx);
-    }
+    const existing = await onboardingDb.getProfile(userId);
+    const profile = await onboardingDb.upsertProfile(userId, {
+      ...(fullName ? { full_name: fullName } : {}),
+      ...(phone ? { phone } : {}),
+      ...(targetRole ? { target_roles: [targetRole] } : {}),
+      resume_url: null,
+    });
 
     return NextResponse.json({
       success: true,
-      message: supabaseSaved
-        ? 'Data and resume successfully saved to Supabase!'
-        : 'Data received and processed.',
-      supabaseSaved,
-      supabaseError,
-      record: supabaseRecord || {
-        full_name: fullName,
-        email,
-        phone,
-        target_role: targetRole,
-        skills,
-        resume_file_name: resumeFileName,
-        resume_url: resumeUrl,
-        created_at: new Date().toISOString(),
+      message: 'Profile data saved. Resume files are processed in memory and are not retained.',
+      supabaseSaved: hasSupabaseServiceRole,
+      record: {
+        id: userId,
+        full_name: profile.full_name || existing?.full_name || fullName,
+        email: '',
+        phone: profile.phone || existing?.phone || phone,
+        target_role: profile.target_roles?.[0] || existing?.target_roles?.[0] || targetRole,
+        skills: (parsedResume?.skills || profile.resume_skills || []).join(', '),
+        resume_file_name: fileName || profile.resume_file_name || null,
+        resume_url: null,
+        created_at: profile.updated_at || new Date().toISOString(),
       },
+      parsed_json: parsedResume,
+      original_file_retained: false,
     });
-  } catch (error: unknown) {
-    console.error('API /api/submit error:', error);
+  } catch (error) {
+    if (isAuthenticationError(error)) return authError();
+    console.error('[POST /api/submit] Error:', error);
     return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : 'Server error' },
+      { success: false, error: error instanceof Error ? error.message : 'Profile submission failed.' },
       { status: 500 }
     );
   }
 }
 
-export async function GET() {
-  try {
-    const { data, error } = await supabase
-      .from('user_data')
-      .select('*')
-      .order('created_at', { ascending: false });
+/** Return only this authenticated user's profile; legacy global listings are removed. */
+export async function GET(req: NextRequest) {
+  if (process.env.NODE_ENV === 'production' && !hasSupabaseServiceRole) return configError();
 
-    return NextResponse.json({
-      success: !error,
-      submissions: data || [],
-      error: error?.message || null,
-    });
-  } catch (error: unknown) {
+  try {
+    const userId = await getAuthUserId(req);
+    const profile = await onboardingDb.getProfile(userId);
+    const submissions = profile
+      ? [
+          {
+            id: userId,
+            full_name: profile.full_name || '',
+            email: '',
+            phone: profile.phone || null,
+            target_role: profile.target_roles?.[0] || null,
+            skills: (profile.resume_skills || []).join(', '),
+            resume_file_name: profile.resume_file_name || null,
+            resume_url: null,
+            created_at: profile.updated_at || new Date().toISOString(),
+          },
+        ]
+      : [];
+
+    return NextResponse.json({ success: true, submissions });
+  } catch (error) {
+    if (isAuthenticationError(error)) return authError();
+    console.error('[GET /api/submit] Error:', error);
     return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : 'Failed to fetch submissions' },
+      { success: false, error: error instanceof Error ? error.message : 'Profile lookup failed.' },
       { status: 500 }
     );
   }

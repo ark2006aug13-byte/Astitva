@@ -9,6 +9,7 @@ export const step1ResumeSchema = z.object({
 // Step 2: Personal Info (Required)
 export const step2PersonalInfoSchema = z.object({
   full_name: z.string().min(2, 'Full name is required (min 2 characters)'),
+  email: z.string().email('A valid contact email is required'),
   phone: z.string().min(5, 'Valid phone number is required'),
   city: z.string().optional().nullable(),
   state: z.string().optional().nullable(),

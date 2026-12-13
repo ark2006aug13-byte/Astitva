@@ -99,6 +99,20 @@ export function validateResumeBuffer(
     }
   }
 
+  const normalizedDeclaredMime = declaredMimeType?.trim().toLowerCase();
+  if (
+    normalizedDeclaredMime &&
+    normalizedDeclaredMime !== 'application/octet-stream' &&
+    normalizedDeclaredMime !== detectedMimeType
+  ) {
+    return {
+      isValid: false,
+      error: 'The declared file type does not match the actual PDF/DOCX file content.',
+      sha256Hash,
+      sizeBytes,
+    };
+  }
+
   return {
     isValid: true,
     detectedMimeType,

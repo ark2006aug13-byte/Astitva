@@ -1,75 +1,68 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getAuthUserId, isAuthenticationError } from '@/lib/auth-user';
 import { submissionDb } from '@/lib/submission-db';
 
 export const dynamic = 'force-dynamic';
 
-/**
- * GET /api/follow-ups/process
- * Inspects all due follow-ups pending execution.
- */
-export async function GET() {
+function authError() {
+  return NextResponse.json({ ok: false, error: 'Authentication required.' }, { status: 401 });
+}
+
+/** Inspect only the authenticated user's due follow-ups. */
+export async function GET(req: NextRequest) {
   try {
-    const due = await submissionDb.listDueFollowUps();
-    return NextResponse.json({
-      ok: true,
-      due_count: due.length,
-      due_follow_ups: due,
-    });
-  } catch (error: any) {
-    return NextResponse.json(
-      { ok: false, error: error?.message || 'Failed to inspect due follow-ups' },
-      { status: 500 }
-    );
+    const userId = await getAuthUserId(req);
+    const due = (await submissionDb.listDueFollowUps()).filter((item) => item.user_id === userId);
+    return NextResponse.json({ ok: true, due_count: due.length, due_follow_ups: due });
+  } catch (error) {
+    if (isAuthenticationError(error)) return authError();
+    console.error('[GET /api/follow-ups/process] Error:', error);
+    return NextResponse.json({ ok: false, error: 'Failed to inspect due follow-ups.' }, { status: 500 });
   }
 }
 
-/**
- * POST /api/follow-ups/process
- * Executor Worker: Processes all due follow-ups (scheduled_at <= now),
- * dispatches notifications to candidates, logs audit events, and marks them completed.
- */
+/** Process only the authenticated user's follow-ups. */
 export async function POST(req: NextRequest) {
   try {
-    const due = await submissionDb.listDueFollowUps();
+    const userId = await getAuthUserId(req);
+    const due = (await submissionDb.listDueFollowUps()).filter((item) => item.user_id === userId);
     const processed: any[] = [];
 
     for (const item of due) {
-      const app = await submissionDb.getApplicationById(item.application_id);
-      
-      // Dispatch in-app / push notification
+      const app = await submissionDb.getApplicationById(item.application_id, userId);
+      const isDemoRecord = Boolean(
+        app?.status.startsWith('demo_')
+        || typeof app?.form_data_json?.demo_token === 'string'
+        || app?.confirmation_id?.startsWith('DEMO-')
+      );
       await submissionDb.createNotification({
-        user_id: item.user_id,
+        user_id: userId,
         channel: 'web',
-        title: `Follow-Up Due: Application ${app?.confirmation_id || item.application_id.slice(0, 8)}`,
-        message: `It has been 14 days since your submission. We recommend sending a polite follow-up note to the hiring team.`,
+        title: isDemoRecord ? 'Local workflow follow-up reminder' : 'Follow-up reminder',
+        message: isDemoRecord
+          ? 'This application was prepared locally. No employer was contacted and no follow-up email was sent.'
+          : 'A follow-up reminder is available for review. CareerPilot did not send an email to the employer.',
         meta: {
           application_id: item.application_id,
-          confirmation_id: app?.confirmation_id,
+          demo_token: app?.form_data_json?.demo_token || null,
           follow_up_id: item.id,
+          external_email_sent: false,
         },
       });
 
-      // Complete the follow-up
-      const completed = await submissionDb.completeFollowUp(item.id);
+      const completed = await submissionDb.completeFollowUp(item.id, 'completed');
+      if (!completed) throw new Error('Follow-up record was not found for this user.');
       processed.push({
         id: item.id,
         application_id: item.application_id,
-        user_id: item.user_id,
-        completed_at: new Date().toISOString(),
+        status: completed.status,
       });
     }
 
-    return NextResponse.json({
-      ok: true,
-      processed_count: processed.length,
-      processed,
-      message: `Processed ${processed.length} due follow-up tasks successfully.`,
-    });
-  } catch (error: any) {
-    console.error('Follow-up executor error:', error);
-    return NextResponse.json(
-      { ok: false, error: error?.message || 'Failed to process follow-ups' },
-      { status: 500 }
-    );
+    return NextResponse.json({ ok: true, processed_count: processed.length, processed });
+  } catch (error) {
+    if (isAuthenticationError(error)) return authError();
+    console.error('[POST /api/follow-ups/process] Error:', error);
+    return NextResponse.json({ ok: false, error: 'Failed to process due follow-ups.' }, { status: 500 });
   }
 }

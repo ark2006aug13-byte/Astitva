@@ -1,4 +1,7 @@
--- Migration: Add data provenance and ingestion method tracking
-ALTER TABLE jobs ADD COLUMN IF NOT EXISTS ingestion_method text DEFAULT 'unknown';
-ALTER TABLE ingestion_runs ADD COLUMN IF NOT EXISTS method text DEFAULT 'tinyfish_live';
-ALTER TABLE ingestion_runs ADD COLUMN IF NOT EXISTS error text;
+-- Legacy migration intentionally neutralized.
+--
+-- The ingestion provenance columns are included in the safe initial baseline.
+-- This historical migration assumes jobs and ingestion_runs already exist, so
+-- it cannot precede the baseline on a fresh project. Keep this version as a
+-- no-op to preserve ordering without executing legacy DDL. The current schema
+-- is defined by 20261213121254_careerpilot_initial_schema_20261213.sql.

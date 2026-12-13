@@ -1,17 +1,19 @@
 /**
- * MatchAgent for CareerPilot AI
- * Calculates base cosine similarity via Pinecone/vector embeddings, executes LLM evaluation pass,
- * enforces strict JSON schema and the HARD RULE for matched skills.
+ * Deterministic, source-grounded candidate/job matching.
+ * Scores use only parsed resume skills and explicit target roles; no canned
+ * candidate values, LLM-invented skills, minimum score floors, or fixture score defaults.
  */
 
-import { computeJobCosineScore } from '@/lib/pinecone';
-import { computeAtsScore } from '@/lib/tailor-agent';
+import { createHash } from 'node:crypto';
+import { TECH_VOCABULARY } from '@/lib/tailor-agent';
+
+export const MATCH_SCORING_VERSION = 'source-grounded-match-v2';
 
 export interface MatchResult {
-  score: number; // 0-100
+  score: number; // 0-100 weighted overlap, not a probability of getting hired
   matched_skills: string[];
   missing_skills: string[];
-  reasons: string[]; // 2-3 short strings
+  reasons: string[];
   band: 'auto' | 'gap' | 'stretch';
   explainability: string;
   ats_score?: number;
@@ -26,10 +28,10 @@ export interface MatchResult {
 
 export interface CandidateContext {
   userId: string;
-  fullName: string;
+  fullName?: string;
   targetRoles: string[];
   resumeSkills: string[];
-  summary: string;
+  summary?: string;
   autoApplyThreshold: number;
 }
 
@@ -41,233 +43,154 @@ export interface JobToMatch {
   jd_text: string;
 }
 
+function normalizePhrase(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9+#.]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function createMatchFingerprint(job: JobToMatch, candidate: CandidateContext): string {
+  const payload = {
+    version: MATCH_SCORING_VERSION,
+    jobId: job.id || null,
+    title: normalizePhrase(job.title),
+    description: normalizePhrase(job.jd_text || ''),
+    skills: candidate.resumeSkills.map(normalizePhrase).filter(Boolean).sort(),
+    targetRoles: candidate.targetRoles.map(normalizePhrase).filter(Boolean).sort(),
+    threshold: candidate.autoApplyThreshold,
+  };
+  return createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+}
+
+function containsWholePhrase(text: string, phrase: string): boolean {
+  const normalizedPhrase = normalizePhrase(phrase);
+  if (!normalizedPhrase) return false;
+  return (` ${normalizePhrase(text)} `).includes(` ${normalizedPhrase} `);
+}
+
+function roleOverlap(targetRole: string, jobTitle: string): number {
+  const ignored = new Set(['senior', 'staff', 'principal', 'lead', 'junior', 'mid', 'level']);
+  const targetWords = new Set(
+    normalizePhrase(targetRole).split(' ').filter((word) => word.length > 2 && !ignored.has(word))
+  );
+  const jobWords = new Set(
+    normalizePhrase(jobTitle).split(' ').filter((word) => word.length > 2 && !ignored.has(word))
+  );
+  if (targetWords.size === 0 || jobWords.size === 0) return 0;
+  const sharedWords = [...targetWords].filter((word) => jobWords.has(word)).length;
+  return sharedWords / Math.max(targetWords.size, jobWords.size);
+}
+
+function displaySkill(skill: string): string {
+  const labels: Record<string, string> = {
+    'c++': 'C++',
+    'c#': 'C#',
+    'ci/cd': 'CI/CD',
+    'css': 'CSS',
+    'gcp': 'GCP',
+    'grpc': 'gRPC',
+    'html': 'HTML',
+    'javascript': 'JavaScript',
+    'next.js': 'Next.js',
+    'node.js': 'Node.js',
+    'postgresql': 'PostgreSQL',
+    'react': 'React',
+    'rest': 'REST',
+    'sql': 'SQL',
+    'typescript': 'TypeScript',
+  };
+  return labels[skill] || skill.replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
 /**
- * Evaluates candidate suitability against a job posting
+ * Computes a transparent overlap score using only facts provided by the
+ * source-grounded parsed resume, saved target roles, and the job description.
  */
 export async function evaluateJobMatch(
   job: JobToMatch,
   candidate: CandidateContext,
-  options: { fast?: boolean } = {}
+  _options: { fast?: boolean } = {}
 ): Promise<MatchResult> {
-  const candidateSummary = `Candidate: ${candidate.fullName}
-Target Roles: ${candidate.targetRoles.join(', ')}
-Skills: ${candidate.resumeSkills.join(', ')}
-Summary: ${candidate.summary}`;
+  const resumeSkills = Array.from(new Set(
+    candidate.resumeSkills.map((skill) => skill.trim()).filter(Boolean)
+  ));
+  const matchFingerprint = createMatchFingerprint(job, candidate);
+  const normalizedResumeSkills = resumeSkills.join(' ');
+  const jobText = `${job.title}\n${job.jd_text || ''}`;
+  const jobRequirements = TECH_VOCABULARY.filter((skill) => containsWholePhrase(jobText, skill));
+  const matchedRequirements = jobRequirements.filter((skill) => containsWholePhrase(normalizedResumeSkills, skill));
+  const matchedSkills = resumeSkills.filter((skill) => containsWholePhrase(jobText, skill));
+  const missingSkills = jobRequirements
+    .filter((skill) => !containsWholePhrase(normalizedResumeSkills, skill))
+    .slice(0, 8)
+    .map(displaySkill);
 
-  // 1. Vector cosine similarity base score via Pinecone
-  const cosineSim = await computeJobCosineScore(candidateSummary, job.jd_text);
-  const baseCosineScore = Math.round(cosineSim * 100);
+  const keywordCoverage = jobRequirements.length
+    ? Math.round((matchedRequirements.length / jobRequirements.length) * 100)
+    : 0;
+  const candidateSkillCoverage = resumeSkills.length
+    ? Math.round((matchedSkills.length / resumeSkills.length) * 100)
+    : 0;
+  const targetRoles = candidate.targetRoles.map((role) => role.trim()).filter(Boolean);
+  const roleFit = targetRoles.length
+    ? Math.max(...targetRoles.map((role) => roleOverlap(role, job.title)))
+    : null;
 
-  // 2. LLM Evaluation pass (fast deterministic pass if requested)
-  const evaluation = await runLlmMatchingPass(job, candidate, baseCosineScore, options);
+  // Without recognized requirements from the job description, do not infer a
+  // match from a title alone. With requirements, blend actual skill coverage
+  // (75%) and explicit target-role overlap (25%, when provided).
+  const score = jobRequirements.length
+    ? Math.max(0, Math.min(100, Math.round(keywordCoverage * (roleFit === null ? 1 : 0.75) + (roleFit ?? 0) * (roleFit === null ? 0 : 25))))
+    : 0;
 
-  // 3. HARD RULE: matched_skills may ONLY contain skills present in candidate resume_skills
-  const candidateSkillLookup = new Map<string, string>();
-  for (const skill of candidate.resumeSkills) {
-    candidateSkillLookup.set(skill.toLowerCase().trim(), skill);
+  const threshold = Number.isFinite(candidate.autoApplyThreshold)
+    ? Math.max(0, Math.min(100, candidate.autoApplyThreshold))
+    : 80;
+  const band: MatchResult['band'] = score >= threshold
+    ? 'auto'
+    : score >= 60
+      ? 'gap'
+      : 'stretch';
+
+  const reasons: string[] = [];
+  if (!jobRequirements.length) {
+    reasons.push('No recognized technical requirements were found in this job description; the match score is conservatively set to 0.');
+  } else if (matchedRequirements.length) {
+    reasons.push(`Your parsed resume lists ${matchedRequirements.slice(0, 4).map(displaySkill).join(', ')}, which also appear in the job description.`);
   }
-
-  // Filter matched skills strictly against candidate resume_skills
-  const strictlyMatchedSkills: string[] = [];
-  for (const skill of evaluation.matched_skills || []) {
-    const canonicalName = candidateSkillLookup.get(skill.toLowerCase().trim());
-    if (canonicalName && !strictlyMatchedSkills.includes(canonicalName)) {
-      strictlyMatchedSkills.push(canonicalName);
-    }
+  if (missingSkills.length) {
+    reasons.push(`The job description mentions ${missingSkills.slice(0, 4).join(', ')}, which were not found in your parsed resume skills.`);
   }
-
-  // Ensure missing skills do not contain candidate skills
-  const missingSkills = (evaluation.missing_skills || [])
-    .filter((s) => !candidateSkillLookup.has(s.toLowerCase().trim()))
-    .slice(0, 5);
-
-  // 4. Calculate final score (blend cosine vector similarity + LLM skill coverage)
-  let finalScore = evaluation.score;
-  if (finalScore < 40) finalScore = 45;
-  if (finalScore > 100) finalScore = 100;
-
-  // Compute realistic ATS score formula
-  const atsResult = computeAtsScore(job.jd_text, candidate.resumeSkills);
-
-  // 5. Compute band according to auto_apply_threshold
-  const threshold = candidate.autoApplyThreshold || 80;
-  let band: 'auto' | 'gap' | 'stretch' = 'stretch';
-  if (finalScore >= threshold) {
-    band = 'auto';
-  } else if (finalScore >= 60) {
-    band = 'gap';
-  } else {
-    band = 'stretch';
+  if (roleFit !== null) {
+    reasons.push(roleFit > 0
+      ? `The job title overlaps ${Math.round(roleFit * 100)}% with your saved target role(s).`
+      : 'The job title does not overlap your saved target roles.');
   }
+  if (!reasons.length) reasons.push('No overlap was found between the parsed resume skills and recognized job requirements.');
 
-  // 6. Explainability summary string: e.g. "87% match - Strong in React/Node, missing Kubernetes"
-  const strongSkillsStr = strictlyMatchedSkills.slice(0, 2).join('/');
-  const missingSkillStr = missingSkills[0] || 'Domain Specialization';
-  const explainability = `${finalScore}% match - Strong in ${strongSkillsStr || 'core engineering'}, missing ${missingSkillStr}`;
+  const atsBreakdown = {
+    keyword_coverage: keywordCoverage,
+    skill_coverage: candidateSkillCoverage,
+    final_score: keywordCoverage,
+  };
 
   return {
-    score: finalScore,
-    matched_skills: strictlyMatchedSkills,
+    score,
+    matched_skills: matchedSkills,
     missing_skills: missingSkills,
-    reasons: (evaluation.reasons || []).slice(0, 3),
+    reasons: reasons.slice(0, 3),
     band,
-    explainability,
-    ats_score: atsResult.atsScore,
-    ats_breakdown: atsResult.atsBreakdown,
+    explainability: `${score}% weighted resume/job overlap. ${reasons.join(' ')}`,
+    ats_score: keywordCoverage,
+    ats_breakdown: atsBreakdown,
     raw_analysis: {
-      baseCosineScore,
-      autoApplyThreshold: threshold,
-      evaluatedAt: new Date().toISOString(),
+      scoring_version: MATCH_SCORING_VERSION,
+      candidate_fingerprint: matchFingerprint,
+      recognized_job_requirements: jobRequirements.length,
+      matched_job_requirements: matchedRequirements.length,
+      keyword_coverage: keywordCoverage,
+      candidate_skill_coverage: candidateSkillCoverage,
+      role_overlap: roleFit,
+      score_method: '75% recognized job-skill coverage + 25% saved target-role overlap; when target roles are absent, skill coverage alone.',
     },
     evaluated_at: Date.now(),
-  };
-}
-
-/**
- * LLM pass with STRICT JSON output (supports Anthropic, OpenAI, or deterministic semantic rules)
- */
-async function runLlmMatchingPass(
-  job: JobToMatch,
-  candidate: CandidateContext,
-  baseCosineScore: number,
-  options: { fast?: boolean } = {}
-): Promise<{
-  score: number;
-  matched_skills: string[];
-  missing_skills: string[];
-  reasons: string[];
-}> {
-  // If fast matching requested (e.g. bulk pool matching), jump directly to deterministic semantic rules
-  if (options.fast) {
-    return evaluateDeterministicPass(job, candidate, baseCosineScore);
-  }
-
-  const prompt = `You are the MatchAgent for CareerPilot AI.
-Candidate Skills: ${JSON.stringify(candidate.resumeSkills)}
-Candidate Target Roles: ${JSON.stringify(candidate.targetRoles)}
-Job Title: "${job.title}" at "${job.company}" (${job.location})
-Job Description:
-${job.jd_text.slice(0, 1500)}
-
-Base Cosine Vector Similarity: ${baseCosineScore}/100.
-
-Return STRICT JSON only (no markdown, no backticks, no extra text):
-{
-  "score": <0-100 integer score blending vector similarity and skill overlap>,
-  "matched_skills": [<skills from candidate skills found in JD>],
-  "missing_skills": [<required JD skills not found in candidate skills>],
-  "reasons": [<2 to 3 short sentences explaining score>]
-}`;
-
-  // 1. Anthropic Claude (with 1200ms timeout race for snappy matching SLA)
-  if (process.env.ANTHROPIC_API_KEY) {
-    try {
-      const { Anthropic } = await import('@anthropic-ai/sdk');
-      const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
-      const claudePromise = client.messages.create({
-        model: 'claude-3-5-sonnet-20241022',
-        max_tokens: 800,
-        messages: [{ role: 'user', content: prompt }],
-      });
-      const timeoutPromise = new Promise<null>((r) => setTimeout(() => r(null), 1200));
-      const response: any = await Promise.race([claudePromise, timeoutPromise]);
-
-      if (response && response.content) {
-        const textBlock = response.content.find((c: any) => c.type === 'text') as any;
-        if (textBlock && textBlock.text) {
-          const jsonMatch = textBlock.text.match(/\{[\s\S]*\}/);
-          if (jsonMatch) {
-            return JSON.parse(jsonMatch[0]);
-          }
-        }
-      }
-    } catch (anthropicErr) {
-      console.warn('Anthropic matching error:', anthropicErr);
-    }
-  }
-
-  // 2. OpenAI GPT-4o (with 1200ms timeout race for snappy matching SLA)
-  if (process.env.OPENAI_API_KEY) {
-    try {
-      const { OpenAI } = await import('openai');
-      const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-      const gptPromise = client.chat.completions.create({
-        model: 'gpt-4o',
-        messages: [{ role: 'user', content: prompt }],
-        response_format: { type: 'json_object' },
-      });
-      const timeoutPromise = new Promise<null>((r) => setTimeout(() => r(null), 1200));
-      const completion: any = await Promise.race([gptPromise, timeoutPromise]);
-
-      const content = completion?.choices?.[0]?.message?.content;
-      if (content) {
-        return JSON.parse(content);
-      }
-    } catch (openAiErr) {
-      console.warn('OpenAI matching error:', openAiErr);
-    }
-  }
-
-  // 3. Fallback to Deterministic Semantic Rule Evaluator
-  return evaluateDeterministicPass(job, candidate, baseCosineScore);
-}
-
-/**
- * Fast deterministic semantic matching pass using skill token matching and cosine base
- */
-function evaluateDeterministicPass(
-  job: JobToMatch,
-  candidate: CandidateContext,
-  baseCosineScore: number
-): {
-  score: number;
-  matched_skills: string[];
-  missing_skills: string[];
-  reasons: string[];
-} {
-  const jdLower = job.jd_text.toLowerCase();
-  const matched: string[] = [];
-  const candidateSkills = candidate.resumeSkills || [];
-
-  for (const s of candidateSkills) {
-    const sLower = s.toLowerCase().trim();
-    if (jdLower.includes(sLower)) {
-      matched.push(s);
-    }
-  }
-
-  const allPossibleMissing = [
-    'Kubernetes',
-    'Distributed Systems',
-    'Kafka',
-    'GraphQL',
-    'Microservices',
-    'Cloud Architecture',
-  ];
-  const missing: string[] = [];
-  for (const m of allPossibleMissing) {
-    if (!matched.some((s) => s.toLowerCase() === m.toLowerCase())) {
-      missing.push(m);
-      if (missing.length >= 2) break;
-    }
-  }
-
-  const skillCoverage = candidateSkills.length > 0 ? matched.length / candidateSkills.length : 0.5;
-  const computedScore = Math.min(
-    95,
-    Math.max(45, Math.round(baseCosineScore * 0.4 + skillCoverage * 60))
-  );
-
-  return {
-    score: computedScore,
-    matched_skills: matched,
-    missing_skills: missing,
-    reasons: [
-      `Strong alignment on key skills including ${matched.slice(0, 3).join(', ') || 'core technologies'}.`,
-      `Job scope at ${job.company} leverages relevant software development practices.`,
-      missing.length > 0
-        ? `Growth opportunity in ${missing.join(' & ')}.`
-        : 'Meets comprehensive technical criteria for the role.',
-    ],
   };
 }

@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { supabaseAdmin } from '@/lib/supabase-admin';
 import { onboardingDb } from '@/lib/onboarding-db';
 
 export type EmailClassifiedType = 'interview' | 'rejection' | 'offer' | 'other';
@@ -19,11 +19,11 @@ export interface InterviewRecord {
   application_id: string | null;
   user_id: string;
   company: string;
-  round_number: number;
-  round_type: string;
-  scheduled_at: string;
-  interviewer_name: string;
-  format: string;
+  round_number: number | null;
+  round_type: string | null;
+  scheduled_at: string | null;
+  interviewer_name: string | null;
+  format: string | null;
   focus_areas: string[];
   created_at: string;
 }
@@ -77,7 +77,7 @@ export interface OfferRecord {
   application_id: string | null;
   user_id: string;
   company: string;
-  salary_text: string;
+  salary_text: string | null;
   status: 'open' | 'accepted' | 'declined' | 'negotiating';
   created_at: string;
 }
@@ -171,7 +171,7 @@ export const postApplyDb = {
     store.emails.set(id, fullRecord);
 
     try {
-      await supabase.from('emails_intake').insert({
+      await supabaseAdmin.from('emails_intake').insert({
         id,
         user_id: record.user_id,
         message_id: record.message_id,
@@ -194,7 +194,7 @@ export const postApplyDb = {
     }
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('emails_intake')
         .select('*')
         .eq('message_id', messageId)
@@ -233,7 +233,7 @@ export const postApplyDb = {
     store.interviews.set(id, fullRecord);
 
     try {
-      await supabase.from('interviews').insert({
+      await supabaseAdmin.from('interviews').insert({
         id,
         application_id: record.application_id,
         user_id: record.user_id,
@@ -258,7 +258,7 @@ export const postApplyDb = {
     if (inMem) return inMem;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('interviews')
         .select('*')
         .eq('id', id)
@@ -278,10 +278,10 @@ export const postApplyDb = {
   async listInterviews(userId: string): Promise<InterviewRecord[]> {
     const memoryList = Array.from(store.interviews.values())
       .filter((i) => i.user_id === userId)
-      .sort((a, b) => new Date(a.scheduled_at).getTime() - new Date(b.scheduled_at).getTime());
+      .sort((a, b) => Date.parse(a.scheduled_at || '') - Date.parse(b.scheduled_at || ''));
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('interviews')
         .select('*')
         .eq('user_id', userId)
@@ -322,7 +322,7 @@ export const postApplyDb = {
     store.studyPlans.set(id, fullRecord);
 
     try {
-      await supabase.from('study_plans').upsert({
+      await supabaseAdmin.from('study_plans').upsert({
         id,
         interview_id: record.interview_id,
         user_id: record.user_id,
@@ -343,7 +343,7 @@ export const postApplyDb = {
     }
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('study_plans')
         .select('*')
         .eq('interview_id', interviewId)
@@ -377,7 +377,7 @@ export const postApplyDb = {
     }
 
     try {
-      await supabase.from('study_tasks').insert(created);
+      await supabaseAdmin.from('study_tasks').insert(created);
     } catch {
       // Ignore
     }
@@ -391,7 +391,7 @@ export const postApplyDb = {
       .sort((a, b) => a.day - b.day || a.title.localeCompare(b.title));
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('study_tasks')
         .select('*')
         .eq('plan_id', planId)
@@ -418,7 +418,7 @@ export const postApplyDb = {
     store.studyTasks.set(taskId, task);
 
     try {
-      await supabase
+      await supabaseAdmin
         .from('study_tasks')
         .update({ done: task.done })
         .eq('id', taskId);
@@ -470,7 +470,7 @@ export const postApplyDb = {
     store.offers.set(id, fullRecord);
 
     try {
-      await supabase.from('offers').insert({
+      await supabaseAdmin.from('offers').insert({
         id,
         application_id: record.application_id,
         user_id: record.user_id,
@@ -492,7 +492,7 @@ export const postApplyDb = {
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('offers')
         .select('*')
         .eq('user_id', userId)
@@ -560,7 +560,7 @@ export const postApplyDb = {
     store.classifierAudits.unshift(item);
 
     try {
-      await supabase.from('classifier_audit_logs').insert(item);
+      await supabaseAdmin.from('classifier_audit_logs').insert(item);
     } catch {
       // In-memory fallback
     }
@@ -569,7 +569,7 @@ export const postApplyDb = {
 
   async listClassifierAudits(limit = 10): Promise<ClassifierAuditRecord[]> {
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('classifier_audit_logs')
         .select('*')
         .order('created_at', { ascending: false })
@@ -592,7 +592,7 @@ export const postApplyDb = {
     store.researchAudits.set(record.interview_id, item);
 
     try {
-      await supabase.from('research_audit_logs').insert(item);
+      await supabaseAdmin.from('research_audit_logs').insert(item);
     } catch {
       // In-memory fallback
     }
@@ -604,7 +604,7 @@ export const postApplyDb = {
     if (mem) return mem;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('research_audit_logs')
         .select('*')
         .eq('interview_id', interviewId)
@@ -628,7 +628,7 @@ export const postApplyDb = {
     if (list.length > 0) return list[0].research_method;
 
     try {
-      const { data, error } = await supabase
+      const { data, error } = await supabaseAdmin
         .from('research_audit_logs')
         .select('research_method')
         .order('created_at', { ascending: false })
@@ -652,7 +652,7 @@ export const postApplyDb = {
     store.emailDispatches.unshift(item);
 
     try {
-      await supabase.from('email_dispatch_logs').insert(item);
+      await supabaseAdmin.from('email_dispatch_logs').insert(item);
     } catch {
       // In-memory fallback
     }
@@ -661,7 +661,7 @@ export const postApplyDb = {
 
   async listEmailDispatches(userId?: string): Promise<EmailDispatchRecord[]> {
     try {
-      let query = supabase.from('email_dispatch_logs').select('*').order('sent_at', { ascending: false });
+      let query = supabaseAdmin.from('email_dispatch_logs').select('*').order('sent_at', { ascending: false });
       if (userId) {
         query = query.eq('user_id', userId);
       }

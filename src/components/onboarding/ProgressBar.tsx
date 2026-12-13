@@ -35,7 +35,7 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
                 cx="27"
                 cy="27"
                 r={radius}
-                className="stroke-[#E2E8F0]"
+                className="stroke-[#EFDFDB]"
                 strokeWidth="4"
                 fill="none"
               />
@@ -57,26 +57,26 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
           </div>
 
           <div>
-            <div className="text-[11px] font-bold uppercase tracking-wider text-[#94A3B8]">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#9B8782]">
               Onboarding Progress
             </div>
-            <div className="text-sm font-extrabold text-[#0F172A] font-heading">
+            <div className="text-sm font-extrabold text-[#342725] font-heading">
               {stepNames[currentStep - 1] || `Step ${currentStep}`}
             </div>
           </div>
         </div>
 
         {/* Brand pill */}
-        <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#E2E8F0] text-xs text-[#475569] shadow-sm">
+        <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-full bg-white border border-[#EFDFDB] text-xs text-[#6F5D59] shadow-sm">
           <span className="w-2 h-2 rounded-full bg-cyan-600 animate-pulse" />
-          <span>CareerPilot AI Setup</span>
+          <span>CareerPilot setup</span>
         </div>
       </div>
 
       {/* Desktop Step Bar with Names & Connectors */}
       <div className="hidden md:flex items-center justify-between relative">
         {/* Background track line */}
-        <div className="absolute top-4 left-6 right-6 h-0.5 bg-[#E2E8F0] -z-0" />
+        <div className="absolute top-4 left-6 right-6 h-0.5 bg-[#EFDFDB] -z-0" />
         {/* Active filled line */}
         <div
           className="absolute top-4 left-6 h-0.5 bg-cyan-600 transition-all duration-500 ease-out -z-0"
@@ -102,7 +102,7 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
                     ? 'bg-cyan-600 text-white shadow-sm'
                     : isCurrent
                     ? 'bg-white border-2 border-cyan-600 text-cyan-700 ring-4 ring-cyan-100 font-black shadow-sm'
-                    : 'bg-[#F1F5F9] border border-[#E2E8F0] text-[#94A3B8]'
+                    : 'bg-[#F7EFEC] border border-[#EFDFDB] text-[#9B8782]'
                 }`}
               >
                 {isCompleted ? <Check className="w-4 h-4 stroke-[3]" /> : stepNum}
@@ -112,8 +112,8 @@ export const ProgressBar: React.FC<ProgressBarProps> = ({
                   isCurrent
                     ? 'text-cyan-800 font-bold'
                     : isCompleted
-                    ? 'text-[#475569]'
-                    : 'text-[#94A3B8]'
+                    ? 'text-[#6F5D59]'
+                    : 'text-[#9B8782]'
                 }`}
               >
                 {name}

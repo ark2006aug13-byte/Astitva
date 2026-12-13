@@ -48,17 +48,17 @@ export const ChipMultiSelect: React.FC<ChipMultiSelectProps> = ({
   return (
     <div className="space-y-2">
       {label && (
-        <label className="block text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+        <label className="block text-xs font-bold uppercase tracking-wider text-[#342725]">
           {label}
         </label>
       )}
 
       {/* Selected Chips & Input Box */}
-      <div className="bg-white border border-[#E2E8F0] rounded-xl p-2.5 min-h-[48px] flex flex-wrap items-center gap-1.5 focus-within:border-cyan-600 focus-within:ring-2 focus-within:ring-cyan-600/15 transition-all">
+      <div className="bg-white border border-[#EFDFDB] rounded-xl p-2.5 min-h-[48px] flex flex-wrap items-center gap-1.5 focus-within:border-cyan-600 focus-within:ring-2 focus-within:ring-cyan-600/15 transition-all">
         {selected.map((item) => (
           <span
             key={item}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#ECFEFF] border border-cyan-200 text-cyan-800 text-xs font-semibold"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FDEDE9] border border-cyan-200 text-cyan-800 text-xs font-semibold"
           >
             <span>{item}</span>
             <button
@@ -78,7 +78,7 @@ export const ChipMultiSelect: React.FC<ChipMultiSelectProps> = ({
           onKeyDown={handleKeyDown}
           onBlur={() => inputValue && addChip(inputValue)}
           placeholder={selected.length === 0 ? placeholder : 'Add more...'}
-          className="flex-1 min-w-[140px] bg-transparent text-sm text-[#0F172A] placeholder:text-[#94A3B8] outline-none px-2 py-0.5"
+          className="flex-1 min-w-[140px] bg-transparent text-sm text-[#342725] placeholder:text-[#9B8782] outline-none px-2 py-0.5"
         />
       </div>
 
@@ -86,13 +86,13 @@ export const ChipMultiSelect: React.FC<ChipMultiSelectProps> = ({
       {error ? (
         <p className="text-xs text-rose-600 font-medium">{error}</p>
       ) : helperText ? (
-        <p className="text-[12px] text-[#94A3B8]">{helperText}</p>
+        <p className="text-[12px] text-[#9B8782]">{helperText}</p>
       ) : null}
 
       {/* Suggested Quick Add Chips */}
       {suggestions.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          <span className="text-[11px] text-[#94A3B8] font-semibold mr-1">Suggestions:</span>
+          <span className="text-[11px] text-[#9B8782] font-semibold mr-1">Suggestions:</span>
           {suggestions
             .filter((s) => !selected.includes(s))
             .slice(0, 6)
@@ -101,7 +101,7 @@ export const ChipMultiSelect: React.FC<ChipMultiSelectProps> = ({
                 key={s}
                 type="button"
                 onClick={() => addChip(s)}
-                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-[#F1F5F9] hover:bg-[#E2E8F0] text-[#475569] hover:text-[#0F172A] border border-[#E2E8F0] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-md bg-[#F7EFEC] hover:bg-[#EFDFDB] text-[#6F5D59] hover:text-[#342725] border border-[#EFDFDB] transition-colors cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
                 <span>{s}</span>
